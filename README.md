@@ -2,7 +2,7 @@
 
 A retro, single-screen arcade stealth platformer. You are the **Serial Pooper**: a trench-coated menace loose in a six-story office tower. Climb ladders, jump over coworkers, eat burritos, and leave your mark on every desk, copier, and water cooler in the building. Just **don't get seen**.
 
-**▶ Play it:** https://davlabs-us.github.io/serial-pooper/
+**▶ Play it:** https://davlabs.us/serial-pooper/
 
 Inspired by classic early-80s single-screen ladder-and-girder arcade games, rebuilt as an office building with its own stealth twist. Pure HTML5 canvas + vanilla JS, no build step, no assets: every sprite is pixel-art drawn in code, and every sound (yes, including the farts) is synthesized live with WebAudio.
 
