@@ -1,0 +1,69 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #000;
+  overflow: hidden;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
+canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  width: min(100vw, calc(100vh * 416 / 400));
+  aspect-ratio: 416 / 400;
+  height: auto;
+}
+
+#touch {
+  display: none;
+  width: 100%;
+  max-width: 520px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 16px 16px;
+  box-sizing: border-box;
+}
+
+#touch button {
+  font-family: "Press Start 2P", monospace;
+  font-size: 12px;
+  color: #fff;
+  background: #222;
+  border: 2px solid #555;
+  border-radius: 10px;
+  touch-action: none;
+}
+
+#touch button.active { background: #554; border-color: #ffd23a; }
+
+.dpad {
+  display: grid;
+  grid-template-columns: 52px 52px 52px;
+  grid-template-rows: 44px 44px 44px;
+  gap: 2px;
+}
+.dpad .up { grid-column: 2; grid-row: 1; }
+.dpad .left { grid-column: 1; grid-row: 2; }
+.dpad .right { grid-column: 3; grid-row: 2; }
+.dpad .down { grid-column: 2; grid-row: 3; }
+
+.actions { display: flex; gap: 12px; }
+.actions button { width: 76px; height: 76px; border-radius: 50%; }
+.actions .poop { background: #5a3412; border-color: #a0642a; }
+.actions .jump { background: #7a1418; border-color: #d83a3a; }
+
+@media (pointer: coarse) {
+  #touch { display: flex; }
+  canvas { width: min(100vw, calc((100vh - 160px) * 416 / 400)); }
+}

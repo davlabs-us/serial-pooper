@@ -1,0 +1,80 @@
+# 💩 SERIAL POOPER
+
+A retro, single-screen arcade stealth platformer. You are the **Serial Pooper**: a trench-coated menace loose in a six-story office tower. Climb ladders, jump over coworkers, eat burritos, and leave your mark on every desk, copier, and water cooler in the building. Just **don't get seen**.
+
+**▶ Play it:** https://davlabs-us.github.io/serial-pooper/
+
+Inspired by classic early-80s single-screen ladder-and-girder arcade games, rebuilt as an office building with its own stealth twist. Pure HTML5 canvas + vanilla JS, no build step, no assets: every sprite is pixel-art drawn in code, and every sound (yes, including the farts) is synthesized live with WebAudio.
+
+## How to play
+
+| Key | Action |
+| --- | --- |
+| ← → / A D | Move |
+| ↑ ↓ / W S | Climb ladders |
+| Space / Z | Jump |
+| X (or ↓ when not on a ladder) | Poop |
+| P / Esc | Pause |
+| M | Mute |
+
+On phones and tablets, on-screen touch controls appear automatically.
+
+### The rules
+
+- **Fill your gut.** Burritos (+2), donuts (+1), and the rare **Golden Chili** (full gut + TURBO mode) spawn around the building. No food, no poop.
+- **Defile the office.** Squat on top of office equipment to poop on it. Each level has a **quota**; hit it and the **EXIT** on the 6th floor opens. Get there to clear the level.
+- **Don't get seen.** Every worker has a vision cone in front of them. If they spot you, they shout **!**, then **accelerate toward you**. They can't use ladders and never leave their floor, so escape by jumping over them and climbing to another level.
+- **Hide.** Stand still inside a **potted plant** or **cubicle** to become hidden. (It won't help if someone's already on your tail and right next to you.)
+- **Farts are loud.** Pooping makes nearby workers turn around. Pick your moment.
+- **Floor poops are traps.** Poop on the bare floor and any worker who walks into it **slips** and is stunned for a few seconds.
+- **Beat the clock.** The DK-style BONUS timer ticks down. Hit zero and you lose a life.
+
+### Scoring
+
+| Thing | Points |
+| --- | --- |
+| Desk | 200 |
+| Printer / Copier | 250 |
+| Water cooler / Coffee maker / Fridge / Vending machine | 300 |
+| Server rack | 400 |
+| Trophy | 500 |
+| **CEO's Throne** | **1000** |
+| Floor poop | 50 |
+| Worker slips on your poop | 150 |
+| Jumping over a worker | 100 |
+| Time bonus | remaining BONUS |
+| **Stealth bonus** (never spotted all level) | 3000 |
+| Extra filth (each item beyond quota) | 100 |
+
+**Combos:** poop again within 8 seconds *without being spotted* to build a multiplier, up to **x5**.
+
+Extra lives at 20,000, 60,000, and 120,000 points.
+
+### The cast
+
+- **Office workers**: patrol their floor and take random coffee-break pauses.
+- **Security guard** (lobby): a little faster when chasing.
+- **The CEO** (6F, gold crown): much longer vision and the fastest sprint in the building. Guards the Throne.
+- **Security cameras** (level 2+): sweeping spotlights. If one catches you, everyone on that floor comes running.
+
+Difficulty ramps each level: more workers, faster sprints, longer sight lines, more cameras, and higher quotas. Three different building layouts rotate as you climb.
+
+## Run locally
+
+It's a static site. Open `index.html`, or serve the folder:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then visit http://localhost:8000.
+
+## Files
+
+- `index.html`: page shell and touch controls
+- `style.css`: pixel-perfect scaling and mobile layout
+- `game.js`: the entire game (engine, sprites, levels, AI, audio)
+
+## License
+
+MIT

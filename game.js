@@ -1,0 +1,1374 @@
+/* =====================================================================
+   SERIAL POOPER
+   A single-screen arcade stealth platformer set in an office tower.
+   Sneak, climb, jump, eat, and defile the office. Don't get seen.
+   ===================================================================== */
+'use strict';
+(() => {
+
+// ---------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------
+const W = 416, H = 400, S = 2;              // logical size, render scale
+const FLOORS = 6, GAP = 56, SLAB = 6, BASE = 388;
+const LEFT = 8, RIGHT = 408;
+const fy = f => BASE - f * GAP;              // surface (feet) y of floor f
+const GRAV = 640, JUMP_V = 196, P_SPEED = 80, CLIMB_SPEED = 52;
+const COMBO_WINDOW = 8, GUT_MAX = 5, MAX_FLOOR_POOPS = 16;
+const FONT = '"Press Start 2P", "Courier New", monospace';
+const HI_KEY = 'serialPooperHi';
+
+const canvas = document.getElementById('game');
+canvas.width = W * S;
+canvas.height = H * S;
+const ctx = canvas.getContext('2d');
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const sign = v => (v < 0 ? -1 : 1);
+
+if (document.fonts && document.fonts.load) {
+  document.fonts.load('8px "Press Start 2P"').catch(() => {});
+}
+
+// ---------------------------------------------------------------------
+// Drawing helpers
+// ---------------------------------------------------------------------
+function R(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+function txt(s, x, y, c = '#fff', size = 8, align = 'left') {
+  ctx.font = size + 'px ' + FONT;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = c;
+  ctx.fillText(s, x, y);
+}
+function txtS(s, x, y, c = '#fff', size = 8, align = 'left') {
+  const o = size >= 16 ? 2 : 1;
+  txt(s, x + o, y + o, '#000', size, align);
+  txt(s, x, y, c, size, align);
+}
+function panel(x, y, w, h, border = '#3bb4ff') {
+  R(x, y, w, h, 'rgba(0,0,0,0.88)');
+  ctx.strokeStyle = border; ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+}
+
+function makeSprite(rows, pal) {
+  const w = Math.max(...rows.map(r => r.length)), h = rows.length;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  rows.forEach((r, y) => {
+    for (let x = 0; x < r.length; x++) {
+      const col = pal[r[x]];
+      if (!col) continue;
+      g.fillStyle = col; g.fillRect(x, y, 1, 1);
+    }
+  });
+  return c;
+}
+function drawSprite(img, x, y, flip = false) {
+  x = Math.round(x); y = Math.round(y);
+  if (flip) {
+    ctx.save(); ctx.translate(x + img.width, y); ctx.scale(-1, 1);
+    ctx.drawImage(img, 0, 0); ctx.restore();
+  } else ctx.drawImage(img, x, y);
+}
+
+// ---------------------------------------------------------------------
+// Sprites
+// ---------------------------------------------------------------------
+const P_PAL = { k: '#111', h: '#4a2e14', c: '#c89a58', C: '#8a6430', s: '#f2c49a', g: '#050505', p: '#2d3550', b: '#1a1a1a' };
+const P_HEAD = [
+  '...kkkkkk...',
+  '..khhhhhhk..',
+  '..khhhhhhk..',
+  'kkkkkkkkkkkk',
+  '...ssssss...',
+  '...ssgggg...',
+  '...ssssss...',
+  '....ssss....',
+];
+const P_HEAD_BACK = [
+  '...kkkkkk...',
+  '..khhhhhhk..',
+  '..khhhhhhk..',
+  'kkkkkkkkkkkk',
+  '...hhhhhh...',
+  '...hhhhhh...',
+  '...ssssss...',
+  '....ssss....',
+];
+const P_BODY = [
+  '..cCccccCc..',
+  '.cccCccCccc.',
+  '.sccCccCccs.',
+  '..ccCccCcc..',
+  '..cccccccc..',
+  '..cccccccc..',
+];
+const P_BODY_JUMP = [
+  's.cCccccCc.s',
+  'scccCccCcccs',
+  '.ccccCcCccc.',
+  '..ccCccCcc..',
+  '..cccccccc..',
+  '..cccccccc..',
+];
+const LEG_STAND = ['...pp..pp...', '...pp..pp...', '...pp..pp...', '..bbb..bbb..'];
+const LEG_W1 = ['..pp....pp..', '.pp......pp.', '.pp......pp.', 'bbb......bbb'];
+const LEG_W2 = ['....pppp....', '....pppp....', '....pppp....', '....bbbbb...'];
+const LEG_JUMP = ['..pppppppp..', '..pp....pp..', '.bbb....bbb.', '............'];
+const C_BODY1 = ['.scccccccc..', '..cccccccc..', '..ccccccccs.', '..cccccccc..', '..cccccccc..', '..cccccccc..'];
+const C_BODY2 = ['..ccccccccs.', '..cccccccc..', '.scccccccc..', '..cccccccc..', '..cccccccc..', '..cccccccc..'];
+const C_L1 = ['...pp..pp...', '...pp...pp..', '...pp...pp..', '..bbb....bb.'];
+const C_L2 = ['...pp..pp...', '..pp...pp...', '..pp...pp...', '.bb....bbb..'];
+const EMPTY4 = ['............', '............', '............', '............'];
+
+const PF = {
+  stand: makeSprite([...P_HEAD, ...P_BODY, ...LEG_STAND], P_PAL),
+  w1: makeSprite([...P_HEAD, ...P_BODY, ...LEG_W1], P_PAL),
+  w2: makeSprite([...P_HEAD, ...P_BODY, ...LEG_W2], P_PAL),
+  jump: makeSprite([...P_HEAD, ...P_BODY_JUMP, ...LEG_JUMP], P_PAL),
+  c1: makeSprite([...P_HEAD_BACK, ...C_BODY1, ...C_L1], P_PAL),
+  c2: makeSprite([...P_HEAD_BACK, ...C_BODY2, ...C_L2], P_PAL),
+  squat: makeSprite([...EMPTY4, ...P_HEAD, '..cCccccCc..', '.sccCccCccs.', '..cccccccc..', '.pppppppppp.', '.pp......pp.', 'bbb......bbb'], P_PAL),
+};
+const LIFE_ICON = makeSprite(P_HEAD, P_PAL);
+
+const W_HEAD = [
+  '....hhhh....',
+  '...hhhhhh...',
+  '...hhsssss..',
+  '...hsssks...',
+  '...ssssss...',
+  '....ssss....',
+  '.....ss.....',
+];
+const G_HEAD = ['...hhhhhh...', '..hhhhhhhhh.', ...W_HEAD.slice(2)];
+const W_BODY = [
+  '..wwwwrwww..',
+  '.wwwwwrwwww.',
+  '.wwwwwrwwww.',
+  '.swwwwrwwws.',
+  '.swwwwwwwws.',
+  '..wwwwwwww..',
+  '..pppppppp..',
+];
+const WL_STAND = ['..ppp..ppp..', '..ppp..ppp..', '..ppp..ppp..', '..ppp..ppp..', '..ppp..ppp..', '.kkkk..kkkk.'];
+const WL_1 = ['..ppp..ppp..', '.ppp....ppp.', '.ppp....ppp.', 'ppp......ppp', 'ppp......ppp', 'kkk......kkk'];
+const WL_2 = ['...pppppp...', '....pppp....', '....pppp....', '....pppp....', '....pppp....', '...kkkkkk...'];
+
+const POOP_IMG = makeSprite(['....b...', '...bb...', '..bBbb..', '.bbbbBb.', 'bBbbbbbb'], { b: '#6b3e12', B: '#a0642a' });
+const POOP_DIM = makeSprite(['....b...', '...bb...', '..bbbb..', '.bbbbbb.', 'bbbbbbbb'], { b: '#3a3028' });
+const POOP_HUD = makeSprite(['....b...', '...bb...', '..bBbb..', '.bbbbBb.', 'bBbbbbbb'], { b: '#c07a38', B: '#f0b070' });
+const BIG_POOP = makeSprite([
+  '......bb......',
+  '.....bBb......',
+  '....bbbbb.....',
+  '...bBbbbbbbb..',
+  '..bbbbbbbbbb..',
+  '..bwkbbbbwkb..',
+  '.bbwkbbbbwkbb.',
+  '.bbbbbbbbbbbb.',
+  'bBbbbkkkkbbbbb',
+  'bbbbbbkkbbbbBb',
+  '.bbbbbbbbbbbb.',
+], { b: '#6b3e12', B: '#a0642a', w: '#fff', k: '#111' });
+
+const SKINS = ['#f2c49a', '#d9a066', '#a86a3c', '#7a4a2a', '#ffd9b8'];
+const HAIRS = ['#2a1a0a', '#5a3214', '#d8b050', '#111111', '#a8401c', '#9a9a9a'];
+const SHIRTS = ['#eeeeee', '#8ab8e8', '#e8a8c8', '#a8d898', '#f0d878', '#d8c8f0'];
+const TIES = ['#c02020', '#2040c0', '#208040', '#802080', '#e08020'];
+const PANTS = ['#2a3040', '#3a3a48', '#4a3a2a', '#202028'];
+
+function workerFrames(type) {
+  let pal, head = W_HEAD;
+  if (type === 'guard') { pal = { k: '#111', h: '#1a2a5a', s: pick(SKINS), w: '#34508a', r: '#e8c030', p: '#1a2030' }; head = G_HEAD; }
+  else if (type === 'ceo') pal = { k: '#111', h: '#d0d0d0', s: '#f2c49a', w: '#26262c', r: '#e8c030', p: '#16161a' };
+  else pal = { k: '#111', h: pick(HAIRS), s: pick(SKINS), w: pick(SHIRTS), r: pick(TIES), p: pick(PANTS) };
+  return [WL_STAND, WL_1, WL_2].map(l => makeSprite([...head, ...W_BODY, ...l], pal));
+}
+
+// ---------------------------------------------------------------------
+// World data
+// ---------------------------------------------------------------------
+const FLOOR_INFO = [
+  { label: '1F LOBBY', wall: '#3b4660', line: '#34405a', trim: '#262c3a', carpet: '#c9c2b0' },
+  { label: '2F MAIL',  wall: '#4a4058', line: '#433a50', trim: '#2e2638', carpet: '#8a7a9a' },
+  { label: '3F SALES', wall: '#3c5450', line: '#354b47', trim: '#243634', carpet: '#5a8a6a' },
+  { label: '4F IT',    wall: '#2e3a4e', line: '#293446', trim: '#1a2232', carpet: '#4a6a9a' },
+  { label: '5F HR',    wall: '#5a4a48', line: '#524341', trim: '#382c2a', carpet: '#a8806a' },
+  { label: '6F EXEC',  wall: '#4a3420', line: '#422e1c', trim: '#2c1c0e', carpet: '#9a2a2a' },
+];
+
+const COMPANIES = ['SYNERGEX INC.', 'QUARTERLY HOLDINGS', 'BEIGE & BLAND LLP', 'MEGALITH TOWER', 'PAPERCLIP GLOBAL', 'SYNERGY SQUARED', 'TPS SOLUTIONS', 'LEVERAGE PARTNERS'];
+const TIPS = [
+  'TIP: WORKERS SLIP ON FLOOR POOPS!',
+  'TIP: STAND STILL IN A PLANT TO HIDE',
+  'TIP: CHAIN POOPS FAST FOR COMBOS',
+  'TIP: JUMP OVER WORKERS FOR 100 PTS',
+  'TIP: GOLDEN CHILI = TURBO GUT',
+  'TIP: FARTS ARE LOUD. WORKERS TURN!',
+  'TIP: NEVER SEEN = 3000 STEALTH BONUS',
+  "TIP: THE CEO'S THRONE IS WORTH 1000",
+];
+
+const WOOD = '#4a2e14';
+const OBJ = {
+  desk: { w: 26, h: 19, pts: 200, name: 'DESK', draw(x, b) {
+    R(x + 1, b - 9, 2, 9, WOOD); R(x + 23, b - 9, 2, 9, WOOD);
+    R(x + 14, b - 9, 9, 8, '#6a4220'); R(x + 15, b - 7, 7, 1, '#8a5a30'); R(x + 15, b - 4, 7, 1, '#8a5a30');
+    R(x, b - 11, 26, 3, '#9a6a3a'); R(x, b - 11, 26, 1, '#c08a50');
+    R(x + 3, b - 19, 11, 7, '#1a1a1a');
+    R(x + 4, b - 18, 9, 5, (Math.floor(time * 3 + x) % 9 === 0) ? '#8ad8ff' : '#3a7ac0');
+    R(x + 8, b - 12, 2, 1, '#333'); R(x + 16, b - 12, 7, 1, '#ddd');
+  } },
+  printer: { w: 18, h: 16, pts: 250, name: 'PRINTER', draw(x, b) {
+    R(x, b - 12, 18, 12, '#d8d8d0'); R(x, b - 12, 18, 1, '#f0f0e8');
+    R(x + 2, b - 14, 14, 2, '#999');
+    R(x + 5, b - 16, 8, 2, '#fff');
+    R(x + 3, b - 8, 12, 2, '#333'); R(x + 14, b - 11, 2, 1, Math.floor(time * 2) % 2 ? '#4f4' : '#141');
+    R(x + 1, b - 1, 16, 1, '#888');
+  } },
+  cooler: { w: 12, h: 24, pts: 300, name: 'WATER COOLER', draw(x, b) {
+    R(x, b - 14, 12, 14, '#e0e0e8'); R(x, b - 14, 1, 14, '#fff');
+    R(x + 3, b - 11, 2, 2, '#d33'); R(x + 7, b - 11, 2, 2, '#33d');
+    R(x + 2, b - 4, 8, 2, '#aaa');
+    R(x + 2, b - 24, 8, 10, 'rgba(110,180,255,0.85)'); R(x + 3, b - 23, 2, 7, 'rgba(220,240,255,0.8)');
+    R(x + 4, b - 25, 4, 1, '#3a6ab0');
+  } },
+  copier: { w: 22, h: 18, pts: 250, name: 'COPIER', draw(x, b) {
+    R(x, b - 16, 22, 16, '#c8c8c0'); R(x, b - 18, 22, 3, '#7a7a7a');
+    R(x + 15, b - 15, 5, 3, '#2a4a2a'); R(x + 16, b - 14, 1, 1, '#6f6');
+    R(x + 2, b - 10, 18, 2, '#999'); R(x + 2, b - 5, 18, 2, '#999');
+    R(x - 3, b - 12, 3, 1, '#fff');
+  } },
+  coffee: { w: 14, h: 18, pts: 300, name: 'COFFEE MAKER', draw(x, b) {
+    R(x, b - 8, 14, 2, '#7a5030'); R(x + 1, b - 6, 2, 6, WOOD); R(x + 11, b - 6, 2, 6, WOOD);
+    R(x + 2, b - 18, 10, 10, '#2a2a2a'); R(x + 2, b - 18, 10, 2, '#444');
+    R(x + 4, b - 13, 6, 5, 'rgba(160,200,220,0.5)'); R(x + 4, b - 11, 6, 3, '#4a200a');
+    R(x + 10, b - 16, 1, 1, '#f33');
+  } },
+  fridge: { w: 16, h: 26, pts: 300, name: 'FRIDGE', draw(x, b) {
+    R(x, b - 26, 16, 26, '#e8e8f0'); R(x, b - 26, 1, 26, '#fff'); R(x + 15, b - 26, 1, 26, '#b8b8c0');
+    R(x, b - 17, 16, 1, '#999');
+    R(x + 12, b - 24, 1, 5, '#888'); R(x + 12, b - 15, 1, 8, '#888');
+    R(x + 3, b - 23, 2, 2, '#e33'); R(x + 6, b - 21, 2, 2, '#3a3'); R(x + 3, b - 13, 4, 3, '#ff8');
+  } },
+  vending: { w: 18, h: 28, pts: 300, name: 'VENDING MACHINE', draw(x, b) {
+    R(x, b - 28, 18, 28, '#b02030'); R(x, b - 28, 18, 2, '#d03040');
+    R(x + 2, b - 25, 10, 17, '#1a1a2a');
+    const sn = ['#ff0', '#f80', '#0cf', '#f4a', '#6f6'];
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) R(x + 3 + c * 3, b - 24 + r * 4, 2, 2, sn[(r + c) % 5]);
+    R(x + 13, b - 24, 3, 7, '#ccc'); R(x + 13, b - 15, 3, 2, '#222');
+    R(x + 2, b - 6, 10, 3, '#111');
+  } },
+  server: { w: 16, h: 30, pts: 400, name: 'SERVER', draw(x, b) {
+    R(x, b - 30, 16, 30, '#16161e'); R(x, b - 30, 16, 1, '#3a3a4a');
+    for (let i = 0; i < 6; i++) {
+      R(x + 2, b - 28 + i * 5, 12, 3, '#2a2a36');
+      const on = (Math.floor(time * 6 + i * 7 + x) % 5) !== 0;
+      R(x + 3, b - 27 + i * 5, 1, 1, on ? '#4f4' : '#141');
+      R(x + 5, b - 27 + i * 5, 1, 1, (Math.floor(time * 4 + i * 3) % 3) ? '#fa0' : '#420');
+    }
+  } },
+  trophy: { w: 14, h: 18, pts: 500, name: 'TROPHY', draw(x, b) {
+    R(x + 2, b - 8, 10, 8, '#5a3a1a'); R(x + 3, b - 5, 8, 2, '#c8a030');
+    R(x + 6, b - 11, 2, 3, '#e8c030');
+    R(x + 3, b - 18, 8, 7, '#e8c030'); R(x + 4, b - 17, 2, 4, '#fff6a0');
+    R(x + 1, b - 17, 2, 3, '#e8c030'); R(x + 11, b - 17, 2, 3, '#e8c030');
+  } },
+  chair: { w: 16, h: 22, pts: 1000, name: "CEO'S THRONE", draw(x, b) {
+    R(x + 2, b - 22, 12, 13, '#6a1010'); R(x + 2, b - 22, 12, 1, '#e8c030');
+    R(x + 4, b - 20, 8, 9, '#8a1c1c');
+    R(x, b - 10, 16, 3, '#7a1818'); R(x, b - 10, 16, 1, '#e8c030');
+    R(x + 7, b - 7, 2, 5, '#333'); R(x + 2, b - 2, 12, 2, '#333');
+  } },
+  plant: { w: 12, h: 20, hide: true, draw(x, b) {
+    R(x + 2, b - 7, 8, 7, '#b0602a'); R(x + 2, b - 7, 8, 1, '#d07a3a');
+    R(x + 1, b - 15, 10, 8, '#2a8a3a'); R(x + 3, b - 19, 6, 5, '#3aaa4a');
+    R(x, b - 12, 3, 4, '#3aaa4a'); R(x + 9, b - 13, 3, 4, '#2a7a32'); R(x + 5, b - 20, 2, 2, '#4aca5a');
+  } },
+  cube: { w: 24, h: 20, hide: true, draw(x, b) {
+    R(x, b - 20, 24, 20, '#5a6a7a'); R(x + 1, b - 19, 22, 18, '#7a8a9a');
+    for (let i = 0; i < 5; i++) R(x + 3 + i * 4, b - 18, 1, 16, '#71818f');
+    R(x + 15, b - 16, 4, 4, '#ff6');
+  } },
+};
+
+// Three building layouts. ladders: [floor, x] (connects floor -> floor+1)
+const LAYOUTS = [
+  { start: 200, exit: 382,
+    ladders: [[0, 40], [0, 300], [1, 180], [1, 370], [2, 60], [2, 250], [3, 150], [3, 350], [4, 40], [4, 260]],
+    objs: [
+      [0, 'plant', 90], [0, 'cooler', 140], [0, 'desk', 196], [0, 'plant', 262], [0, 'vending', 350],
+      [1, 'copier', 80], [1, 'plant', 124], [1, 'printer', 250], [1, 'fridge', 322],
+      [2, 'coffee', 20], [2, 'cube', 100], [2, 'cube', 136], [2, 'desk', 292],
+      [3, 'server', 96], [3, 'server', 114], [3, 'printer', 200], [3, 'cube', 280], [3, 'desk', 378],
+      [4, 'desk', 96], [4, 'plant', 190], [4, 'cooler', 222], [4, 'fridge', 300],
+      [5, 'trophy', 110], [5, 'desk', 156], [5, 'chair', 186], [5, 'plant', 300],
+    ] },
+  { start: 60, exit: 14,
+    ladders: [[0, 200], [0, 380], [1, 30], [1, 290], [2, 150], [2, 380], [3, 30], [3, 220], [4, 120], [4, 340]],
+    objs: [
+      [0, 'cooler', 110], [0, 'plant', 150], [0, 'desk', 250], [0, 'vending', 320],
+      [1, 'printer', 96], [1, 'copier', 170], [1, 'plant', 240], [1, 'fridge', 340],
+      [2, 'cube', 60], [2, 'desk', 90], [2, 'coffee', 230], [2, 'cube', 300], [2, 'desk', 328],
+      [3, 'server', 76], [3, 'server', 94], [3, 'plant', 184], [3, 'desk', 270], [3, 'printer', 340],
+      [4, 'desk', 56], [4, 'cooler', 176], [4, 'fridge', 270], [4, 'plant', 384],
+      [5, 'trophy', 64], [5, 'plant', 160], [5, 'desk', 214], [5, 'chair', 244], [5, 'coffee', 384],
+    ] },
+  { start: 380, exit: 205,
+    ladders: [[0, 120], [0, 260], [1, 40], [1, 360], [2, 200], [2, 300], [3, 80], [3, 340], [4, 60], [4, 380]],
+    objs: [
+      [0, 'plant', 30], [0, 'vending', 60], [0, 'desk', 180], [0, 'cooler', 330],
+      [1, 'printer', 80], [1, 'copier', 166], [1, 'fridge', 220], [1, 'plant', 300],
+      [2, 'cube', 80], [2, 'desk', 110], [2, 'coffee', 150], [2, 'cube', 236], [2, 'desk', 328],
+      [3, 'server', 20], [3, 'server', 38], [3, 'desk', 120], [3, 'printer', 250], [3, 'plant', 384],
+      [4, 'desk', 120], [4, 'cooler', 200], [4, 'plant', 260], [4, 'fridge', 300],
+      [5, 'trophy', 120], [5, 'plant', 160], [5, 'desk', 260], [5, 'chair', 290], [5, 'coffee', 340],
+    ] },
+];
+
+const FOODS = {
+  burrito: { gut: 2, pts: 50, name: 'BURRITO' },
+  donut: { gut: 1, pts: 30, name: 'DONUT' },
+  chili: { gut: 5, pts: 200, name: 'GOLDEN CHILI!' },
+};
+
+// ---------------------------------------------------------------------
+// Audio (WebAudio synth - no assets)
+// ---------------------------------------------------------------------
+let AC = null, master = null, noiseBuf = null, muted = false;
+function initAudio() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  master = AC.createGain();
+  master.gain.value = muted ? 0 : 0.45;
+  master.connect(AC.destination);
+  noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function tone(type, f0, f1, dur, vol = 0.15, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function noise(dur, vol = 0.2, freq = 1000, delay = 0, type = 'lowpass') {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const s = AC.createBufferSource(); s.buffer = noiseBuf;
+  const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(master);
+  s.start(t); s.stop(t + dur + 0.05);
+}
+function seq(notes, step, type = 'square', vol = 0.1) {
+  notes.forEach((n, i) => { if (n) tone(type, n, n, step * 0.95, vol, i * step); });
+}
+const sfx = {
+  jump() { tone('square', 260, 620, 0.12, 0.07); },
+  strain() { tone('triangle', 180, 120, 0.3, 0.06); },
+  fart(big) {
+    if (!AC) return;
+    const t = AC.currentTime, dur = big ? 0.9 : rnd(0.35, 0.65), base = rnd(70, 110);
+    const o = AC.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(base * 1.3, t);
+    o.frequency.exponentialRampToValueAtTime(base * 0.6, t + dur);
+    const lfo = AC.createOscillator(); lfo.type = 'square';
+    lfo.frequency.setValueAtTime(rnd(18, 30), t);
+    const lg = AC.createGain(); lg.gain.value = base * 0.5;
+    lfo.connect(lg).connect(o.frequency);
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = big ? 900 : 600; f.Q.value = 4;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
+    g.gain.setValueAtTime(0.3, t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(master);
+    o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    noise(dur * 0.8, 0.08, 400);
+  },
+  plop() { tone('sine', 520, 90, 0.16, 0.25, 0.05); },
+  alert() { tone('square', 988, 988, 0.08, 0.1); tone('square', 1318, 1318, 0.2, 0.1, 0.08); },
+  alarm() { for (let i = 0; i < 4; i++) tone('sawtooth', i % 2 ? 660 : 880, 0, 0.12, 0.06, i * 0.12); },
+  slip() { tone('sine', 1400, 200, 0.45, 0.14); noise(0.12, 0.12, 3000, 0.42); },
+  eat() { seq([523, 659, 784], 0.06, 'square', 0.07); },
+  chili() { seq([523, 659, 784, 1046, 1318], 0.05, 'square', 0.08); },
+  empty() { tone('square', 200, 110, 0.22, 0.07); },
+  hop() { tone('square', 880, 1760, 0.08, 0.06); },
+  death() { seq([784, 698, 622, 523, 466, 392, 330], 0.11, 'square', 0.1); noise(0.4, 0.15, 800, 0.8); },
+  clear() { seq([523, 659, 784, 1046, 0, 784, 1046, 1318], 0.1, 'square', 0.09); },
+  exitOpen() { seq([392, 523, 659, 784, 1046], 0.07, 'triangle', 0.15); },
+  oneup() { seq([659, 784, 1318, 1046, 1175, 1568], 0.07, 'square', 0.08); },
+  tick() { tone('square', 1200, 1200, 0.03, 0.03); },
+  start() { seq([392, 0, 392, 523, 0, 659, 784], 0.08, 'square', 0.08); },
+};
+
+// Sneaky walking-bass loop; speeds up with hi-hats when someone is chasing you.
+const BASS = [45, 0, 48, 0, 50, 0, 51, 52, 0, 55, 0, 52, 50, 0, 48, 43];
+const music = { next: 0, step: 0 };
+function musicTick() {
+  if (!AC || muted || paused) return;
+  if (state !== 'play' && state !== 'ready') return;
+  const chasing = workers.some(w => w.state === 'chase' || w.state === 'alert');
+  const stepDur = chasing ? 0.11 : 0.18;
+  if (music.next < AC.currentTime - 0.3) music.next = AC.currentTime + 0.05;
+  while (music.next < AC.currentTime + 0.15) {
+    const n = BASS[music.step % 16];
+    const t = music.next - AC.currentTime;
+    if (n) tone('triangle', 440 * Math.pow(2, (n - 69) / 12), 0, stepDur * 0.9, 0.13, t);
+    if (chasing) {
+      if (music.step % 2 === 0) noise(0.04, 0.05, 7000, t, 'highpass');
+      if (music.step % 4 === 2 && n) tone('square', 440 * Math.pow(2, (n + 12 - 69) / 12), 0, 0.06, 0.03, t);
+    } else if (music.step % 4 === 0) noise(0.03, 0.025, 5000, t, 'highpass');
+    music.next += stepDur;
+    music.step++;
+  }
+}
+function toggleMute() {
+  muted = !muted;
+  if (master) master.gain.value = muted ? 0 : 0.45;
+  banner = { text: muted ? 'SOUND OFF' : 'SOUND ON', t: 1 };
+}
+
+// ---------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------
+let state = 'title', stateT = 0, paused = false, time = 0;
+let level = 1, score = 0, hi = +(localStorage.getItem(HI_KEY) || 0), lives = 3, gut = 3, turbo = 0;
+let layout = LAYOUTS[0], bg = null, company = '', tip = '';
+let objects = [], ladders = [], workers = [], cameras = [], foods = [], floorPoops = [], parts = [], popups = [];
+let player = null, quota = 8, defiled = 0, exitOpen = false, bonus = 5000, bonusTick = 0;
+let combo = 1, comboClean = true, lastPoopT = -99, lastEmptyMsg = -99, foodT = 0;
+let stats = { spotted: 0, slips: 0 }, clearInfo = null, spotFlash = 0, banner = null, shake = 0, deathReason = '';
+let extraLifeAwarded = 0, newHi = false;
+
+function newGame() {
+  score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false;
+  sfx.start();
+  startLevel();
+}
+
+function startLevel() {
+  layout = LAYOUTS[(level - 1) % LAYOUTS.length];
+  objects = layout.objs.map(([f, type, x]) => ({ floor: f, type, x, def: OBJ[type], defiled: false }));
+  ladders = layout.ladders.map(([f, x]) => ({ f, x }));
+  bg = buildBackground();
+  floorPoops = []; foods = []; parts = []; popups = [];
+  foodT = 2;
+  quota = Math.min(6 + level * 2, 16);
+  defiled = 0; exitOpen = false;
+  stats = { spotted: 0, slips: 0 };
+  gut = Math.max(gut, 3); turbo = 0;
+  company = COMPANIES[(level - 1) % COMPANIES.length];
+  tip = TIPS[(level - 1) % TIPS.length];
+  spawnWorkers();
+  spawnCameras();
+  spawnFood(); spawnFood();
+  resetRound();
+  state = 'intro'; stateT = 3;
+}
+
+function resetRound() {
+  player = {
+    x: layout.start, y: fy(0), floor: 0, vx: 0, vy: 0, onGround: true, climbing: false, ladder: null,
+    facing: layout.start < W / 2 ? 1 : -1, squat: 0, hidden: false, walkA: 0, climbA: 0,
+    jumped: new Set(), invuln: 1.2, deathSpin: 0,
+  };
+  for (const w of workers) {
+    Object.assign(w, { x: w.startX, dir: w.startDir, state: 'patrol', pause: rnd(0.5, 1.5), walkT: rnd(1, 4), v: 0, lostT: 0, stun: 0, bubbleT: 0 });
+  }
+  for (const c of cameras) { c.cool = 0; c.alarm = 0; }
+  bonus = 5000; bonusTick = 0;
+  combo = 1; comboClean = true; lastPoopT = -99;
+}
+
+function spawnWorkers() {
+  workers = [];
+  const L = level;
+  const counts = [1, 1, 1, 1, 1, 0];
+  if (L >= 2) counts[2]++;
+  if (L >= 3) { counts[3]++; counts[5]++; }
+  if (L >= 4) { counts[1]++; counts[4]++; }
+  if (L >= 6) { counts[0]++; counts[2]++; }
+  const add = (type, f, x, dir) => {
+    workers.push({
+      type, floor: f, x, dir, startX: x, startDir: dir,
+      state: 'patrol', pause: 0, walkT: 2, v: 0, lastX: x, lostT: 0, searchT: 0, lookT: 0, stun: 0,
+      anim: rnd(0, 1), bubbleT: 0,
+      pSpeed: (type === 'ceo' ? 26 : 20) + L * 2.2 + rnd(-3, 3),
+      cMax: Math.min(84 + L * 4, 120) + (type === 'ceo' ? 8 : 0) + (type === 'guard' ? 4 : 0),
+      vision: Math.min(95 + L * 6, 150) + (type === 'ceo' ? 35 : 0),
+      frames: workerFrames(type),
+    });
+  };
+  for (let f = 0; f < FLOORS; f++) {
+    if (f === 5) add('ceo', 5, rnd(150, 260), pick([-1, 1]));
+    const n = counts[f];
+    for (let i = 0; i < n; i++) {
+      const span = (RIGHT - LEFT - 60) / n;
+      let x = LEFT + 30 + span * (i + 0.5) + rnd(-20, 20);
+      let dir = pick([-1, 1]);
+      if (f === 0) {
+        if (Math.abs(x - layout.start) < 150) x = layout.start < W / 2 ? rnd(340, 390) : rnd(22, 70);
+        dir = sign(x - layout.start); // face away from the player at the start
+      }
+      if (f === 5 && Math.abs(x - workers[workers.length - 1 - i].x) < 60) x = (x + 180) % 360 + 25;
+      add(f === 0 ? 'guard' : 'worker', f, x, dir);
+    }
+  }
+}
+
+function spawnCameras() {
+  cameras = [];
+  let floors = [];
+  if (level >= 2) floors = [2, 4];
+  if (level >= 4) floors = [1, 2, 3, 4];
+  if (level >= 6) floors = [1, 2, 3, 4, 5];
+  for (const f of floors) {
+    cameras.push({ floor: f, x: 110 + ((f * 97 + level * 41) % 190), t: rnd(0, 6), speed: 0.7 + level * 0.07, range: 70, spot: 0, cool: 0, alarm: 0 });
+  }
+}
+
+function spawnFood() {
+  for (let tries = 0; tries < 30; tries++) {
+    const floor = Math.floor(Math.random() * FLOORS);
+    const x = rnd(24, 392);
+    if (ladders.some(l => (l.f === floor || l.f + 1 === floor) && Math.abs(l.x + 7 - x) < 14)) continue;
+    if (floor === 5 && Math.abs(x - (layout.exit + 10)) < 20) continue;
+    if (floor === 0 && Math.abs(x - layout.start) < 20) continue;
+    if (foods.some(f => f.floor === floor && Math.abs(f.x - x) < 30)) continue;
+    const type = Math.random() < 0.1 ? 'chili' : Math.random() < 0.6 ? 'burrito' : 'donut';
+    foods.push({ x, floor, type, bob: Math.random() * 6 });
+    return;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Background (pre-rendered once per level)
+// ---------------------------------------------------------------------
+function buildBackground() {
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const r = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  r(0, 0, W, H, '#000');
+  for (let f = 0; f < FLOORS; f++) {
+    const info = FLOOR_INFO[f], ceil = fy(f + 1) + SLAB, top = fy(f);
+    r(LEFT, ceil, RIGHT - LEFT, top - ceil, info.wall);
+    for (let x = LEFT + 8; x < RIGHT; x += 16) r(x, ceil, 1, top - ceil, info.line);
+    // windows with a night skyline
+    for (let x = LEFT + 62; x < RIGHT - 34; x += 50) {
+      const wy = ceil + 6, ww = 32, wh = 20;
+      r(x - 1, wy - 1, ww + 2, wh + 2, '#15151c');
+      r(x, wy, ww, wh, '#0b1030');
+      r(x, wy, ww, 6, '#101640');
+      let bx = x;
+      while (bx < x + ww) {
+        const bw = 3 + Math.floor(Math.random() * 6), bh = 4 + Math.floor(Math.random() * (10 + f * 1.5));
+        const by = wy + wh - Math.min(bh, wh - 1);
+        r(bx, by, Math.min(bw, x + ww - bx), wy + wh - by, '#1a2048');
+        for (let lx = bx + 1; lx < bx + bw - 1 && lx < x + ww; lx += 2)
+          for (let ly = by + 1; ly < wy + wh - 1; ly += 2)
+            if (Math.random() < 0.3) r(lx, ly, 1, 1, Math.random() < 0.8 ? '#ffd86a' : '#9ad8ff');
+        bx += bw + 1;
+      }
+      if (Math.random() < 0.6) r(x + 4 + Math.floor(Math.random() * 24), wy + 2, 1, 1, '#fff');
+      r(x + ww / 2, wy, 1, wh, '#15151c');
+    }
+    // wainscot
+    r(LEFT, top - 10, RIGHT - LEFT, 10, info.trim);
+    r(LEFT, top - 10, RIGHT - LEFT, 1, info.line);
+    // ceiling fluorescent lights
+    for (let x = LEFT + 34; x < RIGHT - 20; x += 72) {
+      g.fillStyle = 'rgba(255,250,210,0.05)';
+      g.beginPath(); g.moveTo(x, ceil + 2); g.lineTo(x + 18, ceil + 2); g.lineTo(x + 32, top); g.lineTo(x - 14, top); g.fill();
+      r(x, ceil, 18, 2, '#fffbe0');
+    }
+  }
+  // floor slabs: carpet on top of exposed red girders
+  for (let f = 0; f <= FLOORS; f++) {
+    const y = fy(f);
+    r(LEFT, y, RIGHT - LEFT, 2, f < FLOORS ? FLOOR_INFO[f].carpet : '#666');
+    r(LEFT, y + 2, RIGHT - LEFT, 4, '#b8282e');
+    r(LEFT, y + 2, RIGHT - LEFT, 1, '#e04048');
+    for (let x = LEFT; x < RIGHT; x += 8) { r(x + 3, y + 3, 2, 2, '#4a080c'); r(x, y + 2, 1, 4, '#8a1820'); }
+  }
+  r(LEFT, fy(0) + SLAB, RIGHT - LEFT, H - fy(0) - SLAB, '#1a1a1a');
+  // side walls
+  for (const sx of [0, RIGHT]) {
+    r(sx, fy(FLOORS), LEFT, H - fy(FLOORS), '#3a3a44');
+    for (let y = fy(FLOORS); y < H; y += 6) r(sx, y, LEFT, 1, '#2a2a32');
+  }
+  // ladders
+  for (const l of ladders) {
+    const top = fy(l.f + 1), bot = fy(l.f);
+    r(l.x, top, 14, SLAB, '#050505');
+    r(l.x, top - 8, 2, bot - top + 8, '#e8b830');
+    r(l.x + 12, top - 8, 2, bot - top + 8, '#e8b830');
+    r(l.x + 1, top - 8, 1, bot - top + 8, '#fff090');
+    for (let y = bot - 4; y > top - 6; y -= 5) r(l.x + 2, y, 10, 2, '#c89820');
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------
+const keys = { left: false, right: false, up: false, down: false, jump: false, poop: false, start: false };
+const pressed = new Set();
+const KEYMAP = {
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
+  Space: 'jump', KeyZ: 'jump', KeyK: 'jump',
+  KeyX: 'poop', KeyJ: 'poop', ShiftLeft: 'poop', ShiftRight: 'poop',
+  Enter: 'start',
+};
+function press(k) { if (!keys[k]) pressed.add(k); keys[k] = true; }
+function release(k) { keys[k] = false; }
+function togglePause() { if (state === 'play' || state === 'ready') paused = !paused; }
+
+window.addEventListener('keydown', e => {
+  initAudio();
+  if (e.code === 'KeyP' || e.code === 'Escape') { togglePause(); e.preventDefault(); return; }
+  if (e.code === 'KeyM') { toggleMute(); return; }
+  const k = KEYMAP[e.code];
+  if (k) { e.preventDefault(); press(k); }
+});
+window.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) release(k); });
+window.addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  if (state === 'play') paused = true;
+});
+
+// touch controls
+document.querySelectorAll('#touch button').forEach(btn => {
+  const k = btn.dataset.k;
+  const down = e => { e.preventDefault(); initAudio(); btn.classList.add('active'); if (paused) paused = false; press(k); if (k === 'jump') pressed.add('start'); };
+  const up = e => { e.preventDefault(); btn.classList.remove('active'); release(k); };
+  btn.addEventListener('pointerdown', down);
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('pointerleave', up);
+});
+canvas.addEventListener('pointerdown', () => { initAudio(); pressed.add('start'); if (paused) paused = false; });
+
+// ---------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------
+function popup(x, y, text, color = '#fff') { popups.push({ x, y, text, color, t: 1.3 }); }
+function addScore(n) {
+  score += n;
+  const thresholds = [20000, 60000, 120000];
+  if (extraLifeAwarded < thresholds.length && score >= thresholds[extraLifeAwarded]) {
+    extraLifeAwarded++; lives++; sfx.oneup(); banner = { text: 'EXTRA LIFE!', t: 2 };
+  }
+}
+function findLadder(x, f) { return ladders.find(l => l.f === f && Math.abs(x - (l.x + 7)) <= 6) || null; }
+function nearLadderDown(x, f) { return f > 0 && ladders.some(l => l.f === f - 1 && Math.abs(x - (l.x + 7)) <= 12); }
+// Is the player at a height where workers on floor f can see them?
+function visibleTo(f) { const y = player.y; return y <= fy(f) + 10 && y > fy(f) - 34; }
+
+function spotted(x, y) {
+  stats.spotted++;
+  comboClean = false;
+  spotFlash = 0.8;
+  sfx.alert();
+}
+
+function alertWorker(w, x) {
+  w.lastX = x; w.lostT = 0;
+  if (w.state !== 'chase' && w.state !== 'alert') {
+    w.state = 'alert'; w.alertT = 0.4; w.v = 0; w.dir = sign(x - w.x);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Update
+// ---------------------------------------------------------------------
+function update(dt) {
+  time += dt;
+  if (spotFlash > 0) spotFlash -= dt;
+  if (shake > 0) shake -= dt;
+  if (banner && (banner.t -= dt) <= 0) banner = null;
+  updateParticles(dt);
+  const go = pressed.has('start') || pressed.has('jump');
+  switch (state) {
+    case 'title': if (go) newGame(); break;
+    case 'intro': stateT -= dt; if (stateT <= 0 || (go && stateT < 2.4)) { state = 'ready'; stateT = 1.4; } break;
+    case 'ready': stateT -= dt; if (stateT <= 0) state = 'play'; break;
+    case 'play': updatePlay(dt); break;
+    case 'dying': stateT -= dt; player.deathSpin += dt * 14; if (stateT <= 0) afterDeath(); break;
+    case 'clear': stateT += dt; if (stateT > 5 || (go && stateT > 2.5)) { level++; startLevel(); } break;
+    case 'gameover': stateT -= dt; if (go && stateT <= 0) { state = 'title'; } break;
+  }
+  pressed.clear();
+}
+
+function updatePlay(dt) {
+  bonusTick += dt;
+  if (bonusTick >= 2) {
+    bonusTick -= 2;
+    bonus = Math.max(0, bonus - 100);
+    if (bonus <= 1000 && bonus > 0) sfx.tick();
+    if (bonus === 0) { die("TIME'S UP!"); return; }
+  }
+  if (turbo > 0) turbo -= dt;
+  updatePlayer(dt);
+  for (const w of workers) updateWorker(w, dt);
+  for (const c of cameras) updateCamera(c, dt);
+  updateFood(dt);
+  if (state !== 'play') return;
+  checkCollisions();
+  if (combo > 1 && time - lastPoopT > COMBO_WINDOW) combo = 1;
+  const p = player;
+  if (exitOpen && state === 'play' && p.onGround && p.floor === 5 && Math.abs(p.x - (layout.exit + 10)) < 9) levelClear();
+}
+
+function updatePlayer(dt) {
+  const p = player;
+  if (p.invuln > 0) p.invuln -= dt;
+  if (p.squat > 0) {
+    p.squat -= dt; p.hidden = false;
+    if (p.squat <= 0) finishPoop();
+    return;
+  }
+  const speed = P_SPEED * (turbo > 0 ? 1.35 : 1);
+  if (p.climbing) {
+    const lad = p.ladder;
+    let vy = 0;
+    if (keys.up) vy = -CLIMB_SPEED; else if (keys.down) vy = CLIMB_SPEED;
+    p.y += vy * dt;
+    if (vy) p.climbA += dt;
+    const top = fy(lad.f + 1), bot = fy(lad.f);
+    if (p.y <= top) { p.y = top; p.climbing = false; p.onGround = true; p.floor = lad.f + 1; }
+    else if (p.y >= bot) { p.y = bot; p.climbing = false; p.onGround = true; p.floor = lad.f; }
+    p.hidden = false;
+    return;
+  }
+  if (p.onGround) {
+    if (keys.up) { const l = findLadder(p.x, p.floor); if (l) { startClimb(l); return; } }
+    const below = p.floor > 0 ? findLadder(p.x, p.floor - 1) : null;
+    if (keys.down && below) { startClimb(below); p.y += 2; return; }
+    const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    p.vx = dir * speed;
+    if (dir) p.facing = dir;
+    if (pressed.has('jump')) {
+      p.vy = -JUMP_V; p.onGround = false; p.jumped = new Set(); sfx.jump();
+    } else if (pressed.has('poop') || (pressed.has('down') && !nearLadderDown(p.x, p.floor))) {
+      tryPoop();
+      if (p.squat > 0) { p.vx = 0; return; }
+    }
+  } else {
+    p.vy += GRAV * dt;
+  }
+  if (p.vx !== 0 && p.onGround) p.walkA += dt;
+  p.x = clamp(p.x + p.vx * dt, LEFT + 6, RIGHT - 6);
+  if (!p.onGround) {
+    p.y += p.vy * dt;
+    const ceil = fy(p.floor + 1) + SLAB;
+    if (p.y - 18 < ceil) { p.y = ceil + 18; if (p.vy < 0) p.vy = 0; }
+    if (p.y >= fy(p.floor)) { p.y = fy(p.floor); p.vy = 0; p.onGround = true; }
+  }
+  p.hidden = p.onGround && p.vx === 0 &&
+    objects.some(o => o.def.hide && o.floor === p.floor && p.x >= o.x + 2 && p.x <= o.x + o.def.w - 2);
+}
+
+function startClimb(l) {
+  const p = player;
+  p.climbing = true; p.ladder = l; p.x = l.x + 7; p.vx = 0; p.vy = 0; p.onGround = false; p.hidden = false;
+}
+
+function tryPoop() {
+  const p = player;
+  if (gut <= 0) {
+    if (time - lastEmptyMsg > 1) { popup(p.x, p.y - 30, 'EMPTY! EAT!', '#f88'); sfx.empty(); lastEmptyMsg = time; }
+    return;
+  }
+  p.squat = turbo > 0 ? 0.28 : 0.5;
+  p.vx = 0;
+  sfx.strain();
+}
+
+function finishPoop() {
+  const p = player;
+  gut--;
+  sfx.fart(turbo > 0);
+  if (time - lastPoopT < COMBO_WINDOW && comboClean) combo = Math.min(5, combo + 1); else combo = 1;
+  lastPoopT = time; comboClean = true;
+
+  let target = null, best = 1e9;
+  for (const o of objects) {
+    if (o.def.hide || o.defiled || o.floor !== p.floor) continue;
+    if (p.x >= o.x - 3 && p.x <= o.x + o.def.w + 3) {
+      const d = Math.abs(p.x - (o.x + o.def.w / 2));
+      if (d < best) { best = d; target = o; }
+    }
+  }
+  if (target) {
+    target.defiled = true; defiled++;
+    const pts = target.def.pts * combo;
+    addScore(pts);
+    popup(target.x + target.def.w / 2, fy(p.floor) - target.def.h - 12, target.def.name + '! ' + pts, '#ffd23a');
+    sfx.plop();
+    if (defiled === quota) { exitOpen = true; sfx.exitOpen(); banner = { text: 'EXIT OPEN! GET TO 6F!', t: 3 }; }
+  } else {
+    floorPoops.push({ x: p.x - p.facing * 3, floor: p.floor });
+    if (floorPoops.length > MAX_FLOOR_POOPS) floorPoops.shift();
+    const pts = 50 * combo;
+    addScore(pts);
+    popup(p.x, p.y - 26, '+' + pts, '#d8aa70');
+  }
+  if (combo > 1) popup(p.x, p.y - 38, 'COMBO x' + combo, '#7cf');
+  for (let i = 0; i < 10; i++) {
+    parts.push({ x: p.x - p.facing * 4, y: p.y - 4, vx: rnd(-25, 25), vy: rnd(-40, -5), t: rnd(0.4, 0.9), g: 40, c: pick(['#7a9a30', '#9ab040', '#b8c860']) });
+  }
+  // Farts are loud: patrolling workers nearby on this floor turn around.
+  for (const w of workers) {
+    if (w.floor === p.floor && w.state === 'patrol' && Math.abs(w.x - p.x) < 80) {
+      w.dir = sign(p.x - w.x); w.pause = 0.7; w.bubbleT = 0.9;
+    }
+  }
+}
+
+function canSee(w) {
+  const p = player;
+  if (state !== 'play' || !visibleTo(w.floor)) return false;
+  const dx = p.x - w.x, adx = Math.abs(dx);
+  const hunting = w.state === 'chase' || w.state === 'alert';
+  if (p.hidden && !(hunting && adx < 40)) return false;
+  if (adx < 10) return true;
+  const range = w.vision * (w.state === 'chase' ? 1.3 : 1);
+  return dx * w.dir > 0 && adx < range;
+}
+
+function updateWorker(w, dt) {
+  w.anim += dt;
+  if (w.bubbleT > 0) w.bubbleT -= dt;
+  if (w.state === 'stunned') {
+    w.stun -= dt;
+    if (w.stun <= 0) { w.state = 'search'; w.searchT = 1.5; w.lookT = 0.5; w.lastX = w.x; }
+    return;
+  }
+  const sees = canSee(w);
+  if (sees) {
+    const wasCalm = w.state !== 'chase' && w.state !== 'alert';
+    alertWorker(w, player.x);
+    if (wasCalm) spotted();
+  }
+  let moving = false;
+  switch (w.state) {
+    case 'patrol':
+      if (w.pause > 0) {
+        w.pause -= dt;
+        if (w.pause <= 0 && Math.random() < 0.5) w.dir *= -1;
+      } else {
+        w.x += w.dir * w.pSpeed * dt; moving = true;
+        w.walkT -= dt;
+        if (w.walkT <= 0) { w.walkT = rnd(2, 5); w.pause = rnd(0.6, 2); }
+      }
+      break;
+    case 'alert':
+      w.alertT -= dt;
+      if (w.alertT <= 0) w.state = 'chase';
+      break;
+    case 'chase': {
+      if (!sees) w.lostT += dt;
+      const d = w.lastX - w.x;
+      if (!sees && (Math.abs(d) < 4 || w.lostT > 1.4)) { w.state = 'search'; w.searchT = 2; w.lookT = 0.5; break; }
+      if (Math.abs(d) > 1) w.dir = sign(d);
+      w.v = Math.min(w.cMax, w.v + 150 * dt);
+      w.x += w.dir * w.v * dt; moving = true;
+      break;
+    }
+    case 'search':
+      w.searchT -= dt; w.lookT -= dt;
+      if (w.lookT <= 0) { w.lookT = 0.6; w.dir *= -1; }
+      if (w.searchT <= 0) { w.state = 'patrol'; w.walkT = rnd(2, 4); w.pause = 0; }
+      break;
+  }
+  if (w.x < LEFT + 8) { w.x = LEFT + 8; if (w.state === 'patrol') w.dir = 1; }
+  if (w.x > RIGHT - 8) { w.x = RIGHT - 8; if (w.state === 'patrol') w.dir = -1; }
+  if (moving) {
+    for (let i = 0; i < floorPoops.length; i++) {
+      const fp = floorPoops[i];
+      if (fp.floor === w.floor && Math.abs(fp.x - w.x) < 5) { floorPoops.splice(i, 1); slip(w); break; }
+    }
+  }
+}
+
+function slip(w) {
+  w.state = 'stunned'; w.stun = 2.6; w.v = 0;
+  stats.slips++;
+  const pts = 150 * Math.max(1, combo);
+  addScore(pts);
+  popup(w.x, fy(w.floor) - 30, 'SLIP! ' + pts, '#7f7');
+  sfx.slip();
+  for (let i = 0; i < 8; i++) parts.push({ x: w.x, y: fy(w.floor) - 2, vx: rnd(-50, 50), vy: rnd(-60, -20), t: rnd(0.3, 0.7), g: 200, c: '#6b3e12' });
+}
+
+function updateCamera(c, dt) {
+  c.t += dt * c.speed;
+  c.spot = c.x + Math.sin(c.t) * c.range;
+  if (c.alarm > 0) c.alarm -= dt;
+  if (c.cool > 0) { c.cool -= dt; return; }
+  const p = player;
+  if (visibleTo(c.floor) && !p.hidden && Math.abs(p.x - c.spot) < 14) {
+    c.cool = 3; c.alarm = 1.2;
+    sfx.alarm(); spotted();
+    popup(c.x, fy(c.floor + 1) + SLAB + 12, 'CAMERA!', '#f44');
+    for (const w of workers) if (w.floor === c.floor && w.state !== 'stunned') alertWorker(w, p.x);
+  }
+}
+
+function updateFood(dt) {
+  foodT -= dt;
+  if (foodT <= 0) { foodT = rnd(5, 8); if (foods.length < 3) spawnFood(); }
+  const p = player;
+  for (let i = foods.length - 1; i >= 0; i--) {
+    const f = foods[i];
+    f.bob += dt;
+    if (Math.abs(p.x - f.x) < 8 && p.y <= fy(f.floor) + 1 && p.y > fy(f.floor) - 26) {
+      const def = FOODS[f.type];
+      gut = Math.min(GUT_MAX, gut + def.gut);
+      addScore(def.pts);
+      if (f.type === 'chili') { turbo = 7; sfx.chili(); banner = { text: 'TURBO GUT!', t: 2 }; }
+      else sfx.eat();
+      popup(f.x, fy(f.floor) - 22, def.name, '#fc6');
+      foods.splice(i, 1);
+    }
+  }
+}
+
+function checkCollisions() {
+  const p = player;
+  const pb = { x0: p.x - 4, x1: p.x + 4, y0: p.y - 15, y1: p.y };
+  for (const w of workers) {
+    if (w.state === 'stunned') continue;
+    const b = fy(w.floor);
+    // jump-over bonus
+    if (!p.onGround && !p.climbing && p.floor === w.floor && !p.jumped.has(w) &&
+        Math.abs(p.x - w.x) < 6 && p.y < b - 19) {
+      p.jumped.add(w);
+      addScore(100); popup(w.x, b - 40, 'JUMP! 100', '#fff'); sfx.hop();
+    }
+    if (p.invuln > 0) continue;
+    // hidden players are safe from workers that aren't actively hunting
+    if (p.hidden && w.state !== 'chase' && w.state !== 'alert') continue;
+    if (pb.x0 < w.x + 5 && pb.x1 > w.x - 5 && pb.y0 < b && pb.y1 > b - 19) {
+      die('BUSTED!'); return;
+    }
+  }
+}
+
+function die(reason) {
+  state = 'dying'; stateT = 2.4; deathReason = reason;
+  player.deathSpin = 0; player.squat = 0; shake = 0.4;
+  sfx.death();
+}
+
+function afterDeath() {
+  lives--;
+  if (lives <= 0) {
+    state = 'gameover'; stateT = 1.5;
+    if (score > hi) { hi = score; newHi = true; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+  } else {
+    resetRound();
+    state = 'ready'; stateT = 1.4;
+  }
+}
+
+function levelClear() {
+  state = 'clear'; stateT = 0;
+  clearInfo = { time: bonus, stealth: stats.spotted === 0 ? 3000 : 0, spotted: stats.spotted, slips: stats.slips, extra: Math.max(0, defiled - quota) * 100 };
+  addScore(clearInfo.time + clearInfo.stealth + clearInfo.extra);
+  if (score > hi) { hi = score; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+  sfx.clear();
+}
+
+function updateParticles(dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const q = parts[i];
+    q.t -= dt; q.vy += (q.g || 0) * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    if (q.t <= 0) parts.splice(i, 1);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const q = popups[i];
+    q.t -= dt; q.y -= 18 * dt;
+    if (q.t <= 0) popups.splice(i, 1);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------
+function render() {
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  R(0, 0, W, H, '#000');
+  if (state === 'title') { drawTitle(); return; }
+  if (state === 'intro') { drawIntro(); return; }
+  ctx.save();
+  if (shake > 0) ctx.translate(Math.round(rnd(-2, 2)), Math.round(rnd(-2, 2)));
+  drawScene();
+  ctx.restore();
+  drawHUD();
+  drawOverlays();
+}
+
+function drawScene() {
+  ctx.drawImage(bg, 0, 0, W, H);
+  for (let f = 0; f < FLOORS; f++) {
+    const lx = (f === 5 && layout.exit < 80) ? layout.exit + 30 : LEFT + 4;
+    txt(FLOOR_INFO[f].label, lx, fy(f + 1) + SLAB + 6, 'rgba(255,255,255,0.4)', 6);
+  }
+  for (const c of cameras) drawCameraCone(c);
+  for (const w of workers) drawVisionCone(w);
+  drawExit();
+  for (const o of objects) drawObject(o);
+  for (const fp of floorPoops) drawSprite(POOP_IMG, fp.x - 4, fy(fp.floor) - 5);
+  for (const f of foods) drawFood(f);
+  for (const w of workers) drawWorker(w);
+  drawPlayer();
+  for (const q of parts) R(Math.round(q.x), Math.round(q.y), 2, 2, q.c);
+  for (const c of cameras) drawCameraBody(c);
+  for (const q of popups) {
+    ctx.globalAlpha = Math.min(1, q.t * 2);
+    txtS(q.text, Math.round(clamp(q.x, 40, W - 40)), Math.round(q.y), q.color, 6, 'center');
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawObject(o) {
+  const b = fy(o.floor), d = o.def;
+  d.draw(o.x, b);
+  if (o.defiled) {
+    const cx = o.x + d.w / 2, top = b - d.h;
+    drawSprite(POOP_IMG, cx - 4, top - 5);
+    drawStink(cx, top - 5);
+  }
+}
+
+function drawStink(x, y) {
+  for (let i = 0; i < 2; i++) {
+    const fx = x + Math.cos(time * 6 + i * 3 + x) * 7, fyy = y - 4 + Math.sin(time * 9 + i * 2) * 3;
+    R(Math.round(fx), Math.round(fyy), 1, 1, '#111');
+    R(Math.round(fx) - 1, Math.round(fyy) - 1, 1, 1, 'rgba(220,220,255,0.8)');
+  }
+  for (let j = 0; j < 3; j++) {
+    const ph = (time * 1.2 + j * 0.33) % 1;
+    const sx = x - 4 + j * 4 + Math.sin(time * 5 + j * 2) * 1.5, sy = y - ph * 12;
+    ctx.globalAlpha = 1 - ph;
+    R(Math.round(sx), Math.round(sy), 1, 2, '#9ad040');
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawExit() {
+  const x = layout.exit, b = fy(5);
+  R(x - 1, b - 31, 22, 31, '#222');
+  if (exitOpen) {
+    ctx.fillStyle = 'rgba(255,240,150,0.15)';
+    ctx.fillRect(x - 10, b - 29, 40, 29);
+    R(x + 1, b - 29, 18, 29, '#fff6c0');
+    R(x + 1, b - 29, 5, 29, '#6a4a2a');
+    const ay = b - 52 + Math.sin(time * 8) * 2;
+    R(x + 8, ay, 4, 6, '#ffd23a'); R(x + 5, ay + 6, 10, 2, '#ffd23a'); R(x + 7, ay + 8, 6, 2, '#ffd23a'); R(x + 9, ay + 10, 2, 1, '#ffd23a');
+  } else {
+    R(x + 1, b - 29, 18, 29, '#7a5530');
+    R(x + 3, b - 27, 14, 11, '#6a4826'); R(x + 3, b - 14, 14, 11, '#6a4826');
+    R(x + 15, b - 16, 2, 2, '#e8c030');
+  }
+  const lit = !exitOpen || Math.floor(time * 4) % 2 === 0;
+  R(x - 3, b - 40, 26, 8, '#111');
+  txt('EXIT', x + 10, b - 39, exitOpen ? (lit ? '#5f5' : '#262') : '#c33', 6, 'center');
+}
+
+function drawFood(f) {
+  const x = Math.round(f.x), b = Math.round(fy(f.floor) - 6 + Math.sin(f.bob * 4) * 1.5);
+  if (f.type === 'burrito') {
+    R(x - 5, b - 2, 10, 5, '#e8c888'); R(x - 5, b + 2, 10, 1, '#c8a060'); R(x - 4, b - 3, 8, 1, '#f0d8a0');
+    R(x + 3, b - 2, 2, 5, '#4a9a3a'); R(x + 4, b - 1, 1, 3, '#c83a2a');
+  } else if (f.type === 'donut') {
+    R(x - 4, b - 3, 8, 6, '#c8904a'); R(x - 4, b - 3, 8, 4, '#e080b0');
+    R(x - 1, b - 1, 2, 2, '#402030');
+    R(x - 3, b - 2, 1, 1, '#ff0'); R(x + 2, b - 3, 1, 1, '#0ff'); R(x + 1, b, 1, 1, '#fff');
+  } else {
+    const r = 6 + Math.sin(time * 8) * 1.5;
+    ctx.fillStyle = 'rgba(255,200,40,0.3)';
+    ctx.beginPath(); ctx.arc(x, b, r, 0, Math.PI * 2); ctx.fill();
+    R(x - 4, b - 1, 7, 3, '#ffb000'); R(x - 5, b, 2, 2, '#ffb000'); R(x - 3, b - 1, 4, 1, '#ffe080');
+    R(x + 2, b - 3, 2, 2, '#2a9a2a');
+  }
+}
+
+function drawVisionCone(w) {
+  if (w.state === 'stunned') return;
+  const b = fy(w.floor), eye = b - 16;
+  const range = w.vision * (w.state === 'chase' ? 1.3 : 1);
+  const far = clamp(w.x + w.dir * range, LEFT, RIGHT);
+  ctx.fillStyle = (w.state === 'chase' || w.state === 'alert') ? 'rgba(255,40,40,0.16)'
+    : w.state === 'search' ? 'rgba(255,170,0,0.12)' : 'rgba(255,255,170,0.08)';
+  ctx.beginPath();
+  ctx.moveTo(w.x + w.dir * 3, eye);
+  ctx.lineTo(far, b - 34);
+  ctx.lineTo(far, b);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawCameraCone(c) {
+  const ceil = fy(c.floor + 1) + SLAB, b = fy(c.floor);
+  ctx.fillStyle = c.alarm > 0 ? 'rgba(255,40,40,0.28)' : 'rgba(170,220,255,0.10)';
+  ctx.beginPath();
+  ctx.moveTo(c.x, ceil + 6);
+  ctx.lineTo(c.spot - 14, b);
+  ctx.lineTo(c.spot + 14, b);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawCameraBody(c) {
+  const ceil = fy(c.floor + 1) + SLAB;
+  R(c.x - 1, ceil, 2, 3, '#555');
+  const dir = Math.cos(c.t) >= 0 ? 1 : -1;
+  R(c.x - 4, ceil + 3, 8, 4, '#c8c8c8');
+  R(dir > 0 ? c.x + 3 : c.x - 5, ceil + 4, 2, 2, '#222');
+  R(c.x - 2, ceil + 4, 1, 1, (c.alarm > 0 || Math.floor(time * 2) % 2) ? '#f22' : '#600');
+}
+
+function drawWorker(w) {
+  const b = fy(w.floor);
+  if (w.state === 'stunned') {
+    ctx.save();
+    ctx.translate(Math.round(w.x), b - 6);
+    ctx.rotate(-Math.PI / 2 * w.dir);
+    ctx.drawImage(w.frames[0], -6, -10);
+    ctx.restore();
+    for (let i = 0; i < 3; i++) {
+      const a = time * 6 + i * 2.1;
+      R(Math.round(w.x + Math.cos(a) * 8), Math.round(b - 16 + Math.sin(a) * 2), 2, 2, '#ffe14a');
+    }
+    return;
+  }
+  let fr = 0;
+  const moving = (w.state === 'patrol' && w.pause <= 0) || w.state === 'chase';
+  if (moving) fr = 1 + (Math.floor(w.anim * (w.state === 'chase' ? 14 : 7)) % 2);
+  drawSprite(w.frames[fr], w.x - 6, b - 20, w.dir < 0);
+  if (w.type === 'ceo') { R(Math.round(w.x) - 3, b - 23, 6, 2, '#e8c030'); R(Math.round(w.x) - 3, b - 24, 1, 1, '#e8c030'); R(Math.round(w.x), b - 24, 1, 1, '#e8c030'); R(Math.round(w.x) + 2, b - 24, 1, 1, '#e8c030'); }
+  let bub = null, col = '#f22';
+  if (w.state === 'alert' || w.state === 'chase') bub = '!';
+  else if (w.state === 'search' || w.bubbleT > 0) { bub = '?'; col = '#d90'; }
+  if (bub) {
+    const bx = Math.round(w.x), by = Math.round(b - 36 + (w.state === 'alert' ? Math.sin(time * 40) : 0));
+    R(bx - 5, by, 11, 11, '#fff'); R(bx - 1, by + 11, 2, 2, '#fff');
+    txt(bub, bx + 1, by + 2, col, 8, 'center');
+  }
+}
+
+function drawPlayer() {
+  const p = player;
+  if (state === 'dying') {
+    ctx.save();
+    ctx.translate(Math.round(p.x), Math.round(p.y - 9));
+    ctx.rotate(p.deathSpin);
+    ctx.drawImage(PF.stand, -6, -9);
+    ctx.restore();
+    return;
+  }
+  if (p.invuln > 0 && state === 'play' && Math.floor(time * 20) % 2 === 0) return;
+  let img = PF.stand;
+  if (p.squat > 0) img = PF.squat;
+  else if (p.climbing) img = (Math.floor(p.climbA * 8) % 2) ? PF.c1 : PF.c2;
+  else if (!p.onGround) img = PF.jump;
+  else if (p.vx !== 0) img = (Math.floor(p.walkA * 10) % 2) ? PF.w1 : PF.w2;
+  if (p.hidden) ctx.globalAlpha = 0.4;
+  const jx = p.squat > 0 ? (Math.floor(time * 30) % 2) : 0;
+  drawSprite(img, p.x - 6 + jx, p.y - 18, p.facing < 0 && !p.climbing);
+  ctx.globalAlpha = 1;
+  if (turbo > 0 && Math.floor(time * 10) % 2) R(Math.round(p.x - p.facing * 7), Math.round(p.y - 6), 2, 2, '#ffb000');
+  if (p.hidden) txt('HIDDEN', p.x, p.y - 28, '#7f7', 6, 'center');
+  if (p.squat > 0) {
+    R(Math.round(p.x) - 9, Math.round(p.y) - 20, 1, 3, '#fff');
+    R(Math.round(p.x) + 8, Math.round(p.y) - 20, 1, 3, '#fff');
+  }
+}
+
+function drawHUD() {
+  R(0, 0, W, fy(FLOORS), '#000');
+  txt('1UP', 16, 6, '#ff3b3b');
+  txt(String(score).padStart(6, '0'), 16, 17);
+  txt('HIGH SCORE', W / 2, 6, '#ff3b3b', 8, 'center');
+  txt(String(Math.max(hi, score)).padStart(6, '0'), W / 2, 17, '#fff', 8, 'center');
+  txt('L=' + String(level).padStart(2, '0'), 404, 6, '#3bb4ff', 8, 'right');
+  for (let i = 0; i < Math.min(lives - 1, 6); i++) drawSprite(LIFE_ICON, 392 - i * 14, 17);
+
+  txt('GUT', 8, 36, '#c8a060');
+  for (let i = 0; i < GUT_MAX; i++) drawSprite(i < gut ? POOP_HUD : POOP_DIM, 36 + i * 10, 37);
+  const met = defiled >= quota;
+  txt('DEFILED', 92, 36, met ? '#5f5' : '#ffd23a');
+  txt(defiled + '/' + quota, 152, 36, met ? '#5f5' : '#fff');
+  if (combo > 1) {
+    txt('x' + combo, 204, 32, '#7cf');
+    const frac = clamp(1 - (time - lastPoopT) / COMBO_WINDOW, 0, 1);
+    R(204, 43, Math.round(24 * frac), 2, '#7cf');
+  }
+  if (turbo > 0 && Math.floor(time * 6) % 2) txt('TURBO', 238, 36, '#ffb000');
+  // DK-style bonus box
+  const low = bonus <= 1000;
+  ctx.strokeStyle = low ? '#ff3b3b' : '#3bb4ff'; ctx.lineWidth = 2;
+  ctx.strokeRect(325, 29, 80, 21);
+  txt('BONUS', 365, 31, low ? '#ff3b3b' : '#3bb4ff', 6, 'center');
+  txt(String(bonus), 365, 40, low && Math.floor(time * 4) % 2 ? '#ff3b3b' : '#fff', 8, 'center');
+}
+
+function drawOverlays() {
+  if (spotFlash > 0 && state === 'play') {
+    ctx.strokeStyle = 'rgba(255,40,40,' + Math.min(1, spotFlash * 1.5) + ')';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, fy(FLOORS) + 2, W - 4, H - fy(FLOORS) - 4);
+    if (Math.floor(time * 10) % 2) txtS('SPOTTED!', W / 2, 64, '#ff3b3b', 16, 'center');
+  }
+  if (banner) txtS(banner.text, W / 2, 86, '#ffd23a', 8, 'center');
+  if (state === 'ready') {
+    panel(W / 2 - 80, 180, 160, 40, '#ffd23a');
+    txtS('READY!', W / 2, 192, '#ffd23a', 16, 'center');
+  }
+  if (state === 'dying') {
+    txtS(deathReason, W / 2, 190, '#ff3b3b', 16, 'center');
+  }
+  if (paused) {
+    R(0, 0, W, H, 'rgba(0,0,0,0.6)');
+    txtS('PAUSED', W / 2, 180, '#fff', 16, 'center');
+    txt('PRESS P TO RESUME', W / 2, 210, '#aaa', 8, 'center');
+  }
+  if (state === 'clear') drawClear();
+  if (state === 'gameover') drawGameOver();
+}
+
+function drawClear() {
+  const t = stateT;
+  panel(68, 118, 280, 170, '#5f5');
+  txtS('CLEAN GETAWAY!', W / 2, 132, '#5f5', 16, 'center');
+  const rows = [
+    ['TIME BONUS', clearInfo.time, '#fff'],
+    clearInfo.stealth ? ['STEALTH BONUS', clearInfo.stealth, '#7cf'] : ['SPOTTED', clearInfo.spotted + 'X', '#f88'],
+    ['EXTRA FILTH', clearInfo.extra, '#ffd23a'],
+    ['SLIPS CAUSED', clearInfo.slips, '#7f7'],
+  ];
+  rows.forEach((r, i) => {
+    if (t > 0.5 + i * 0.5) {
+      txt(r[0], 88, 166 + i * 20, r[2]);
+      txt(String(r[1]), 328, 166 + i * 20, '#fff', 8, 'right');
+    }
+  });
+  if (t > 2.6) txt('SCORE ' + String(score).padStart(6, '0'), W / 2, 252, '#ffd23a', 8, 'center');
+  if (t > 2.6 && Math.floor(time * 3) % 2) txt('NEXT LEVEL...', W / 2, 270, '#aaa', 6, 'center');
+}
+
+function drawGameOver() {
+  panel(68, 130, 280, 150, '#ff3b3b');
+  txtS('GAME OVER', W / 2, 146, '#ff3b3b', 16, 'center');
+  txt('YOUR POOPING DAYS ARE DONE', W / 2, 176, '#ccc', 6, 'center');
+  txt('SCORE ' + String(score).padStart(6, '0'), W / 2, 196, '#fff', 8, 'center');
+  txt('LEVEL ' + level, W / 2, 212, '#3bb4ff', 8, 'center');
+  if (newHi && Math.floor(time * 4) % 2) txt('NEW HIGH SCORE!', W / 2, 230, '#ffd23a', 8, 'center');
+  if (stateT <= 0 && Math.floor(time * 2) % 2) txt('PRESS ENTER', W / 2, 256, '#fff', 8, 'center');
+}
+
+// --- title screen ---
+const STARS = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * 260, p: Math.random() * 6 }));
+const SKYLINE = (() => { const a = []; let x = 0; while (x < W) { const w = 14 + Math.random() * 30; a.push({ x, w, h: 30 + Math.random() * 90 }); x += w + 2; } return a; })();
+const DEMO_WORKER = workerFrames('worker');
+
+function drawTitle() {
+  R(0, 0, W, H, '#05060f');
+  for (const s of STARS) if ((Math.floor(time * 2 + s.p) % 6) !== 0) R(Math.round(s.x), Math.round(s.y), 1, 1, '#aab');
+  for (const b of SKYLINE) {
+    R(Math.round(b.x), Math.round(372 - b.h), Math.round(b.w), Math.round(b.h), '#0e1228');
+    for (let y = 372 - b.h + 4; y < 368; y += 6) for (let x = b.x + 3; x < b.x + b.w - 3; x += 5)
+      if ((Math.floor(x * 7 + y * 13) % 5) === 0) R(Math.round(x), Math.round(y), 2, 2, '#4a4020');
+  }
+  const bob = Math.sin(time * 3) * 2;
+  txtS('SERIAL', W / 2, 26 + bob, '#ffd23a', 32, 'center');
+  txtS('POOPER', W / 2, 64 + bob, '#c8762a', 32, 'center');
+  ctx.drawImage(BIG_POOP, W / 2 - 28, 104, 56, 44);
+  drawStink(W / 2, 106);
+  const rules = [
+    'SNEAK THROUGH THE OFFICE TOWER',
+    'EAT FOOD TO FILL YOUR GUT',
+    'POOP ON OFFICE STUFF FOR POINTS',
+    "DON'T GET SEEN - HIDE IN PLANTS",
+    'WORKERS SLIP ON FLOOR POOPS',
+    'DEFILE THE QUOTA, THEN ESCAPE!',
+  ];
+  rules.forEach((r, i) => txt(r, W / 2, 160 + i * 13, '#e8e8e8', 8, 'center'));
+  const ctl = ['ARROWS/WASD  MOVE & CLIMB', 'SPACE/Z  JUMP     X  POOP', 'P  PAUSE         M  MUTE'];
+  ctl.forEach((r, i) => txt(r, W / 2, 246 + i * 12, '#7cf', 8, 'center'));
+  if (Math.floor(time * 2.5) % 2) txtS('PRESS ENTER OR TAP TO START', W / 2, 290, '#ffd23a', 8, 'center');
+  txt('HI ' + String(hi).padStart(6, '0'), W / 2, 308, '#ff3b3b', 8, 'center');
+  // demo: pooper being chased along the street
+  R(0, 372, W, 28, '#1a1a1a'); R(0, 372, W, 2, '#666');
+  const px = ((time * 70) % (W + 140)) - 40;
+  for (let k = 0; k < 6; k++) { const pxk = 20 + k * 80; if (pxk < px - 10) drawSprite(POOP_IMG, pxk, 367); }
+  drawSprite(Math.floor(time * 10) % 2 ? PF.w1 : PF.w2, px - 6, 354);
+  const wx = px - 50;
+  drawSprite(DEMO_WORKER[1 + (Math.floor(time * 14) % 2)], wx - 6, 352);
+  R(Math.round(wx) - 5, 336, 11, 11, '#fff'); txt('!', Math.round(wx) + 1, 338, '#f22', 8, 'center');
+  txt('AN ORIGINAL ARCADE GAME', W / 2, 384, '#555', 6, 'center');
+}
+
+function drawIntro() {
+  R(0, 0, W, H, '#000');
+  txtS('LEVEL ' + level, W / 2, 96, '#ff3b3b', 16, 'center');
+  txt(company, W / 2, 126, '#fff', 8, 'center');
+  // mini tower
+  const tx = W / 2 - 30;
+  for (let f = 0; f < FLOORS; f++) {
+    const y = 250 - f * 14;
+    R(tx, y, 60, 12, FLOOR_INFO[f].wall);
+    R(tx, y + 12, 60, 2, '#b8282e');
+    for (let i = 0; i < 4; i++) R(tx + 6 + i * 14, y + 3, 8, 6, Math.floor(time * 3 + f + i) % 7 ? '#ffd86a' : '#223');
+  }
+  drawSprite(PF.stand, tx - 18, 246);
+  txt('DEFILE ' + quota + ' THINGS', W / 2, 282, '#ffd23a', 8, 'center');
+  txt('THEN ESCAPE VIA THE 6F EXIT', W / 2, 298, '#ffd23a', 8, 'center');
+  if (cameras.length) txt('WARNING: SECURITY CAMERAS', W / 2, 320, '#f66', 8, 'center');
+  txt(tip, W / 2, 344, '#7cf', 8, 'center');
+}
+
+// ---------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.05) dt = 0.05;
+  if (!paused) update(dt); else pressed.clear();
+  musicTick();
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// tiny debug/test hook
+window.__SP = { get state() { return state; }, get player() { return player; }, get workers() { return workers; }, get score() { return score; },
+  get objects() { return objects; }, get floorPoops() { return floorPoops; }, get extra() { return { gut, defiled, quota, exitOpen, lives, level, combo, bonus, stats }; },
+  setState: s => { state = s; }, newGame, keys, pressed,
+  step: (n = 1) => { for (let i = 0; i < n; i++) { update(1 / 60); } render(); },
+  set: o => { if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
+})();
