@@ -726,6 +726,9 @@ window.addEventListener('keydown', e => {
   if (k) { e.preventDefault(); press(k); }
 });
 window.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) release(k); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { for (const k in keys) keys[k] = false; if (state === 'play') paused = true; }
+});
 window.addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
   if (state === 'play') paused = true;
