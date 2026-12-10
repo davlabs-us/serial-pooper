@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Serial Pooper</title>
   <meta name="description" content="Serial Pooper - a retro single-screen arcade stealth platformer set in an office tower.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="preload" href="fonts/PressStart2P-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -20,6 +20,7 @@
         <button data-k="right" class="right">&#9654;</button>
         <button data-k="down" class="down">&#9660;</button>
       </div>
+      <button data-k="pause" class="pause" aria-label="Pause">II</button>
       <div class="actions">
         <button data-k="poop" class="poop">POOP</button>
         <button data-k="jump" class="jump">JUMP</button>

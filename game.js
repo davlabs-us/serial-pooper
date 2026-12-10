@@ -17,6 +17,8 @@ const GRAV = 640, JUMP_V = 196, P_SPEED = 80, CLIMB_SPEED = 52;
 const COMBO_WINDOW = 8, GUT_MAX = 5, MAX_FLOOR_POOPS = 16;
 const FONT = '"Press Start 2P", "Courier New", monospace';
 const HI_KEY = 'serialPooperHi';
+const TOUCH = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+const LADDER_GRAB = 10;                     // how far from a ladder's center you can grab it
 
 const canvas = document.getElementById('game');
 canvas.width = W * S;
@@ -525,7 +527,9 @@ function toggleMute() {
 // Game state
 // ---------------------------------------------------------------------
 let state = 'title', stateT = 0, paused = false, time = 0;
-let level = 1, score = 0, hi = +(localStorage.getItem(HI_KEY) || 0), lives = 3, gut = 3, turbo = 0;
+let hi = 0;
+try { hi = +(localStorage.getItem(HI_KEY) || 0) || 0; } catch (e) {}
+let level = 1, score = 0, lives = 3, gut = 3, turbo = 0, hiAtStart = 0;
 let layout = LAYOUTS[0], bg = null, company = '', tip = '';
 let objects = [], ladders = [], workers = [], cameras = [], foods = [], floorPoops = [], parts = [], popups = [];
 let player = null, quota = 8, defiled = 0, exitOpen = false, bonus = 5000, bonusTick = 0;
@@ -534,7 +538,7 @@ let stats = { spotted: 0, slips: 0 }, clearInfo = null, spotFlash = 0, banner = 
 let extraLifeAwarded = 0, newHi = false, cut = { jumped: false }, fireworks = [], fwT = 0, victoryInfo = null;
 
 function newGame() {
-  score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false;
+  score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false; hiAtStart = hi;
   sfx.start();
   startLevel();
 }
@@ -726,27 +730,61 @@ window.addEventListener('keydown', e => {
   if (k) { e.preventDefault(); press(k); }
 });
 window.addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) release(k); });
-window.addEventListener('blur', () => {
+function releaseAll() {
   for (const k in keys) keys[k] = false;
-  if (state === 'play') paused = true;
-});
+  held.clear();
+  document.querySelectorAll('#touch button.active').forEach(b => b.classList.remove('active'));
+  if (state === 'play' || state === 'ready') paused = true;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+window.addEventListener('blur', releaseAll);
 
-// touch controls
-document.querySelectorAll('#touch button').forEach(btn => {
+// touch controls: each finger holds one button and can slide to a neighbour
+// (e.g. rolling a thumb from LEFT to RIGHT) without lifting.
+const held = new Map(); // pointerId -> button
+function engage(btn) {
   const k = btn.dataset.k;
-  const down = e => { e.preventDefault(); initAudio(); btn.classList.add('active'); if (paused) paused = false; press(k); if (k === 'jump') pressed.add('start'); };
-  const up = e => { e.preventDefault(); btn.classList.remove('active'); release(k); };
-  btn.addEventListener('pointerdown', down);
-  btn.addEventListener('pointerup', up);
-  btn.addEventListener('pointercancel', up);
-  btn.addEventListener('pointerleave', up);
-});
+  btn.classList.add('active'); press(k);
+  if (k === 'jump') pressed.add('start');
+}
+function disengage(btn) {
+  if ([...held.values()].includes(btn)) return; // another finger still holds it
+  btn.classList.remove('active'); release(btn.dataset.k);
+}
+const touchEl = document.getElementById('touch');
+if (touchEl) {
+  touchEl.addEventListener('pointerdown', e => {
+    const btn = e.target.closest && e.target.closest('button');
+    if (!btn) return;
+    e.preventDefault(); initAudio();
+    if (btn.dataset.k === 'pause') { togglePause(); return; }
+    if (paused) paused = false;
+    if (btn.hasPointerCapture && btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
+    held.set(e.pointerId, btn); engage(btn);
+  });
+  window.addEventListener('pointermove', e => {
+    const cur = held.get(e.pointerId);
+    if (!cur) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const group = cur.parentElement;
+    if (!el || !group.contains(el)) { held.delete(e.pointerId); disengage(cur); return; }
+    const btn = el.closest('button');
+    if (btn && btn !== cur) { held.set(e.pointerId, btn); disengage(cur); engage(btn); }
+  });
+  const end = e => { const b = held.get(e.pointerId); if (!b) return; held.delete(e.pointerId); disengage(b); };
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
 canvas.addEventListener('pointerdown', () => { initAudio(); pressed.add('start'); if (paused) paused = false; });
 
 // ---------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------
 function popup(x, y, text, color = '#fff') { popups.push({ x, y, text, color, t: 1.3 }); }
+function saveHi() {
+  if (score > hiAtStart) newHi = true;
+  if (score > hi) { hi = score; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+}
 function addScore(n) {
   score += n;
   const thresholds = [20000, 60000, 120000];
@@ -754,8 +792,12 @@ function addScore(n) {
     extraLifeAwarded++; lives++; sfx.oneup(); banner = { text: 'EXTRA LIFE!', t: 2 };
   }
 }
-function findLadder(x, f) { return ladders.find(l => l.f === f && Math.abs(x - (l.x + 7)) <= 6) || null; }
-function nearLadderDown(x, f) { return f > 0 && ladders.some(l => l.f === f - 1 && Math.abs(x - (l.x + 7)) <= 12); }
+function findLadder(x, f) {
+  let best = null;
+  for (const l of ladders) if (l.f === f && Math.abs(x - (l.x + 7)) <= LADDER_GRAB && (!best || Math.abs(x - (l.x + 7)) < Math.abs(x - (best.x + 7)))) best = l;
+  return best;
+}
+function nearLadderDown(x, f) { return f > 0 && !!findLadder(x, f - 1); }
 // Is the player at a height where workers on floor f can see them?
 function visibleTo(f) { const y = player.y; return y <= fy(f) + 10 && y > fy(f) - 34; }
 
@@ -1073,7 +1115,7 @@ function afterDeath() {
   lives--;
   if (lives <= 0) {
     state = 'gameover'; stateT = 1.5;
-    if (score > hi) { hi = score; newHi = true; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+    saveHi();
   } else {
     resetRound();
     state = 'ready'; stateT = 1.4;
@@ -1084,7 +1126,7 @@ function levelClear() {
   state = 'clear'; stateT = 0;
   clearInfo = { time: bonus, stealth: stats.spotted === 0 ? 3000 : 0, spotted: stats.spotted, slips: stats.slips, extra: Math.max(0, defiled - quota) * 100 };
   addScore(clearInfo.time + clearInfo.stealth + clearInfo.extra);
-  if (score > hi) { hi = score; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+  saveHi();
   sfx.clear();
 }
 
@@ -1344,7 +1386,7 @@ function drawOverlays() {
   if (paused) {
     R(0, 0, W, H, 'rgba(0,0,0,0.6)');
     txtS('PAUSED', W / 2, 180, '#fff', 16, 'center');
-    txt('PRESS P TO RESUME', W / 2, 210, '#aaa', 8, 'center');
+    txt(TOUCH ? 'TAP TO RESUME' : 'PRESS P TO RESUME', W / 2, 210, '#aaa', 8, 'center');
   }
   if (state === 'clear') drawClear();
   if (state === 'gameover') drawGameOver();
@@ -1375,9 +1417,9 @@ function drawGameOver() {
   txtS('GAME OVER', W / 2, 146, '#ff3b3b', 16, 'center');
   txt('YOUR POOPING DAYS ARE DONE', W / 2, 176, '#ccc', 6, 'center');
   txt('SCORE ' + String(score).padStart(6, '0'), W / 2, 196, '#fff', 8, 'center');
-  txt('LEVEL ' + level, W / 2, 212, '#3bb4ff', 8, 'center');
+  txt('LEVEL ' + level + ' OF ' + TOTAL_LEVELS, W / 2, 212, '#3bb4ff', 8, 'center');
   if (newHi && Math.floor(time * 4) % 2) txt('NEW HIGH SCORE!', W / 2, 230, '#ffd23a', 8, 'center');
-  if (stateT <= 0 && Math.floor(time * 2) % 2) txt('PRESS ENTER', W / 2, 256, '#fff', 8, 'center');
+  if (stateT <= 0 && Math.floor(time * 2) % 2) txt(TOUCH ? 'TAP TO CONTINUE' : 'PRESS ENTER', W / 2, 256, '#fff', 8, 'center');
 }
 
 // --- title screen ---
@@ -1407,9 +1449,11 @@ function drawTitle() {
     'DEFILE THE QUOTA, THEN ESCAPE!',
   ];
   rules.forEach((r, i) => txt(r, W / 2, 160 + i * 13, '#e8e8e8', 8, 'center'));
-  const ctl = ['ARROWS/WASD  MOVE & CLIMB', 'SPACE/Z  JUMP     X  POOP', 'P  PAUSE         M  MUTE'];
+  const ctl = TOUCH
+    ? ['D-PAD  MOVE & CLIMB', 'JUMP & POOP BUTTONS', 'DOWN ALSO POOPS   II  PAUSE']
+    : ['ARROWS/WASD  MOVE & CLIMB', 'SPACE/Z  JUMP     X  POOP', 'P  PAUSE         M  MUTE'];
   ctl.forEach((r, i) => txt(r, W / 2, 246 + i * 12, '#7cf', 8, 'center'));
-  if (Math.floor(time * 2.5) % 2) txtS('PRESS ENTER OR TAP TO START', W / 2, 290, '#ffd23a', 8, 'center');
+  if (Math.floor(time * 2.5) % 2) txtS(TOUCH ? 'TAP TO START' : 'PRESS ENTER OR TAP TO START', W / 2, 290, '#ffd23a', 8, 'center');
   txt('HI ' + String(hi).padStart(6, '0'), W / 2, 308, '#ff3b3b', 8, 'center');
   // demo: pooper being chased along the street
   R(0, 372, W, 28, '#1a1a1a'); R(0, 372, W, 2, '#666');
@@ -1539,7 +1583,7 @@ function drawCutscene() {
     txt(L + 1 === TOTAL_LEVELS ? 'THE FINAL TOWER...' : 'ON TO ' + COMPANIES[L], W / 2, 66, '#fff', 8, 'center');
   }
   drawProgress(L, t >= CUT.land);
-  if (t > 0.8 && Math.floor(time * 2) % 2) txt('SPACE: SKIP', W - 6, 4, '#666', 6, 'right');
+  if (t > 0.8 && Math.floor(time * 2) % 2) txt(TOUCH ? 'TAP: SKIP' : 'SPACE: SKIP', W - 6, 4, '#666', 6, 'right');
 }
 
 // ---------------------------------------------------------------------
@@ -1549,7 +1593,7 @@ function startVictory() {
   state = 'victory'; stateT = 0; fireworks = []; fwT = 0;
   victoryInfo = { complete: 10000, lives: lives * 2000 };
   addScore(victoryInfo.complete + victoryInfo.lives);
-  if (score > hi) { hi = score; newHi = true; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+  saveHi();
   sfx.oneup();
 }
 function updateVictory(dt) {
@@ -1585,7 +1629,7 @@ function drawVictory() {
   if (t > 1.8) { txt('FINAL SCORE', W / 2 - 108, 308, '#ffd23a'); txt(String(score).padStart(6, '0'), W / 2 + 108, 308, '#fff', 8, 'right'); }
   if (t > 1.8 && newHi && Math.floor(time * 4) % 2) txt('NEW HIGH SCORE!', W / 2, 324, '#ff3b3b', 8, 'center');
   drawProgress(TOTAL_LEVELS, false);
-  if (t > 3 && Math.floor(time * 2) % 2) txtS('PRESS ENTER', W / 2, 186, '#fff', 8, 'center');
+  if (t > 3 && Math.floor(time * 2) % 2) txtS(TOUCH ? 'TAP TO CONTINUE' : 'PRESS ENTER', W / 2, 186, '#fff', 8, 'center');
 }
 
 // ---------------------------------------------------------------------
