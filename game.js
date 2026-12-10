@@ -420,13 +420,46 @@ const FOODS = {
 // ---------------------------------------------------------------------
 // Audio (WebAudio synth - no assets)
 // ---------------------------------------------------------------------
-let AC = null, master = null, noiseBuf = null, muted = false;
+// Sound settings (saved). Volumes are 0-10.
+const SETTINGS_KEY = 'serialPooperSettings';
+const settings = { sound: true, master: 9, music: 8, sfx: 10, ignoreSilent: false };
+try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) {}
+// On iPhone/iPad (Safari or the app), WebKit's Audio Session API decides whether the
+// silent switch mutes the game: 'ambient' follows the switch, 'playback' plays through it.
+const SILENT_SWITCH = TOUCH && 'audioSession' in navigator;
+let sessionType = null;
+function nativeAudio() {
+  if (!SILENT_SWITCH) return;
+  const type = settings.ignoreSilent ? 'playback' : 'ambient';
+  if (type === sessionType) return;
+  sessionType = type;
+  try { navigator.audioSession.type = type; } catch (e) {}
+  // WebKit applies the new type when audio restarts, so bounce a running context.
+  if (AC && AC.state === 'running') AC.suspend().then(() => AC.resume()).catch(() => {});
+}
+function applyAudioSettings() {
+  if (master) {
+    master.gain.value = settings.sound ? 0.5 * settings.master / 10 : 0;
+    musicBus.gain.value = settings.music / 10;
+    sfxBus.gain.value = settings.sfx / 10;
+  }
+  nativeAudio();
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) {}
+  applyAudioSettings();
+}
+let AC = null, master = null, musicBus = null, sfxBus = null, bus = null, noiseBuf = null;
+nativeAudio();
 function initAudio() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
   master = AC.createGain();
-  master.gain.value = muted ? 0 : 0.45;
   master.connect(AC.destination);
+  musicBus = AC.createGain(); musicBus.connect(master);
+  sfxBus = AC.createGain(); sfxBus.connect(master);
+  bus = sfxBus;
+  applyAudioSettings();
   noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -440,7 +473,7 @@ function tone(type, f0, f1, dur, vol = 0.15, delay = 0) {
   if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(master);
+  o.connect(g).connect(bus);
   o.start(t); o.stop(t + dur + 0.05);
 }
 function noise(dur, vol = 0.2, freq = 1000, delay = 0, type = 'lowpass') {
@@ -451,7 +484,7 @@ function noise(dur, vol = 0.2, freq = 1000, delay = 0, type = 'lowpass') {
   const g = AC.createGain();
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f).connect(g).connect(master);
+  s.connect(f).connect(g).connect(bus);
   s.start(t); s.stop(t + dur + 0.05);
 }
 function seq(notes, step, type = 'square', vol = 0.1) {
@@ -476,7 +509,7 @@ const sfx = {
     g.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
     g.gain.setValueAtTime(0.3, t + dur * 0.7);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(f).connect(g).connect(master);
+    o.connect(f).connect(g).connect(bus);
     o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
     noise(dur * 0.8, 0.08, 400);
   },
@@ -494,14 +527,31 @@ const sfx = {
   oneup() { seq([659, 784, 1318, 1046, 1175, 1568], 0.07, 'square', 0.08); },
   tick() { tone('square', 1200, 1200, 0.03, 0.03); },
   start() { seq([392, 0, 392, 523, 0, 659, 784], 0.08, 'square', 0.08); },
+  land() { tone('triangle', 150, 60, 0.07, 0.09); noise(0.05, 0.05, 900); },
+  step(a) { noise(0.03, 0.035, a ? 1400 : 1100, 0, 'bandpass'); },
+  climb(a) { tone('square', a ? 330 : 392, 0, 0.035, 0.03); },
+  hide() { noise(0.18, 0.06, 2600, 0, 'bandpass'); },
+  combo(n) { tone('square', 520 + n * 130, 0, 0.09, 0.06, 0.12); },
+  door() { tone('sawtooth', 200, 110, 0.35, 0.04); noise(0.1, 0.05, 700, 0.3); },
+  gameOver() { seq([392, 370, 349, 330, 0, 262], 0.22, 'triangle', 0.13); },
+  pause() { seq([784, 523], 0.07, 'square', 0.06); },
+  unpause() { seq([523, 784], 0.07, 'square', 0.06); },
+  menuMove() { tone('square', 660, 0, 0.04, 0.05); },
+  menuSelect() { seq([660, 990], 0.05, 'square', 0.06); },
+  menuBack() { tone('square', 520, 300, 0.09, 0.05); },
 };
 
 // Sneaky walking-bass loop; speeds up with hi-hats when someone is chasing you.
 const BASS = [45, 0, 48, 0, 50, 0, 51, 52, 0, 55, 0, 52, 50, 0, 48, 43];
 const music = { next: 0, step: 0 };
 function musicTick() {
-  if (!AC || muted || paused) return;
+  if (!AC || !settings.sound || paused || menu) return;
   if (state !== 'play' && state !== 'ready') return;
+  const prevBus = bus; bus = musicBus;
+  musicSchedule();
+  bus = prevBus;
+}
+function musicSchedule() {
   const chasing = workers.some(w => w.state === 'chase' || w.state === 'alert');
   const stepDur = chasing ? 0.11 : 0.18;
   if (music.next < AC.currentTime - 0.3) music.next = AC.currentTime + 0.05;
@@ -518,9 +568,9 @@ function musicTick() {
   }
 }
 function toggleMute() {
-  muted = !muted;
-  if (master) master.gain.value = muted ? 0 : 0.45;
-  banner = { text: muted ? 'SOUND OFF' : 'SOUND ON', t: 1 };
+  settings.sound = !settings.sound;
+  saveSettings();
+  banner = { text: settings.sound ? 'SOUND ON' : 'SOUND OFF', t: 1 };
 }
 
 // ---------------------------------------------------------------------
@@ -536,10 +586,10 @@ let player = null, quota = 8, defiled = 0, exitOpen = false, bonus = 5000, bonus
 let combo = 1, comboClean = true, lastPoopT = -99, lastEmptyMsg = -99, foodT = 0;
 let stats = { spotted: 0, slips: 0 }, clearInfo = null, spotFlash = 0, banner = null, shake = 0, deathReason = '';
 let extraLifeAwarded = 0, newHi = false, cut = { jumped: false }, fireworks = [], fwT = 0, victoryInfo = null;
+let menu = null, titleSel = 0, pauseSel = 0, tapQ = null; // menu: open settings screen { from, sel }
 
 function newGame() {
   score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false; hiAtStart = hi;
-  sfx.start();
   startLevel();
 }
 
@@ -561,6 +611,7 @@ function startLevel() {
   spawnFood(); spawnFood();
   resetRound();
   state = 'intro'; stateT = 3;
+  sfx.start();
 }
 
 function resetRound() {
@@ -720,11 +771,15 @@ const KEYMAP = {
 };
 function press(k) { if (!keys[k]) pressed.add(k); keys[k] = true; }
 function release(k) { keys[k] = false; }
-function togglePause() { if (state === 'play' || state === 'ready') paused = !paused; }
+function togglePause() {
+  if (state !== 'play' && state !== 'ready') return;
+  paused = !paused; pauseSel = 0;
+  if (paused) sfx.pause(); else sfx.unpause();
+}
 
 window.addEventListener('keydown', e => {
   initAudio();
-  if (e.code === 'KeyP' || e.code === 'Escape') { togglePause(); e.preventDefault(); return; }
+  if (e.code === 'KeyP' || e.code === 'Escape') { if (menu) closeSettings(); else togglePause(); e.preventDefault(); return; }
   if (e.code === 'KeyM') { toggleMute(); return; }
   const k = KEYMAP[e.code];
   if (k) { e.preventDefault(); press(k); }
@@ -757,8 +812,7 @@ if (touchEl) {
     const btn = e.target.closest && e.target.closest('button');
     if (!btn) return;
     e.preventDefault(); initAudio();
-    if (btn.dataset.k === 'pause') { togglePause(); return; }
-    if (paused) paused = false;
+    if (btn.dataset.k === 'pause') { if (menu) closeSettings(); else togglePause(); return; }
     if (btn.hasPointerCapture && btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
     held.set(e.pointerId, btn); engage(btn);
   });
@@ -775,7 +829,11 @@ if (touchEl) {
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
 }
-canvas.addEventListener('pointerdown', () => { initAudio(); pressed.add('start'); if (paused) paused = false; });
+canvas.addEventListener('pointerdown', e => {
+  initAudio();
+  const r = canvas.getBoundingClientRect();
+  tapQ = { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+});
 
 // ---------------------------------------------------------------------
 // Helpers
@@ -824,9 +882,14 @@ function update(dt) {
   if (shake > 0) shake -= dt;
   if (banner && (banner.t -= dt) <= 0) banner = null;
   updateParticles(dt);
-  const go = pressed.has('start') || pressed.has('jump');
+  const go = pressed.has('start') || pressed.has('jump') || !!tapQ;
   switch (state) {
-    case 'title': if (go) newGame(); break;
+    case 'title': {
+      if (pressed.has('up') || pressed.has('down')) { titleSel ^= 1; sfx.menuMove(); }
+      if (tapQ) titleSel = inRow(tapQ.y, TITLE_SET_Y) ? 1 : 0;
+      if (go) { if (titleSel === 1) openSettings('title'); else newGame(); }
+      break;
+    }
     case 'intro': stateT -= dt; if (stateT <= 0 || (go && stateT < 2.4)) { state = 'ready'; stateT = 1.4; } break;
     case 'ready': stateT -= dt; if (stateT <= 0) state = 'play'; break;
     case 'play': updatePlay(dt); break;
@@ -835,12 +898,14 @@ function update(dt) {
       stateT += dt;
       if (stateT > 5 || (go && stateT > 2.5)) {
         if (level >= TOTAL_LEVELS) startVictory();
-        else { state = 'cutscene'; stateT = 0; cut = { jumped: false }; }
+        else { state = 'cutscene'; stateT = 0; cut = { jumped: false, door1: false, door2: false }; }
       }
       break;
     case 'cutscene':
       stateT += dt;
+      if (!cut.door1 && stateT >= CUT.exitDoor) { cut.door1 = true; sfx.door(); }
       if (!cut.jumped && stateT >= CUT.jump) { cut.jumped = true; sfx.jump(); }
+      if (!cut.door2 && stateT >= CUT.land + 0.3) { cut.door2 = true; sfx.door(); }
       if (stateT > CUT.end || (go && stateT > 0.8)) { level++; startLevel(); }
       break;
     case 'victory': updateVictory(dt); if (go && stateT > 3) state = 'title'; break;
@@ -871,6 +936,13 @@ function updatePlay(dt) {
 
 function updatePlayer(dt) {
   const p = player;
+  const wasHidden = p.hidden;
+  updatePlayerMove(dt);
+  if (p.hidden && !wasHidden) sfx.hide();
+}
+
+function updatePlayerMove(dt) {
+  const p = player;
   if (p.invuln > 0) p.invuln -= dt;
   if (p.squat > 0) {
     p.squat -= dt; p.hidden = false;
@@ -883,7 +955,10 @@ function updatePlayer(dt) {
     let vy = 0;
     if (keys.up) vy = -CLIMB_SPEED; else if (keys.down) vy = CLIMB_SPEED;
     p.y += vy * dt;
-    if (vy) p.climbA += dt;
+    if (vy) {
+      p.climbA += dt; p.stepT = (p.stepT || 0) - dt;
+      if (p.stepT <= 0) { p.stepT = 0.2; p.stepAlt = !p.stepAlt; sfx.climb(p.stepAlt); }
+    }
     const top = fy(lad.f + 1), bot = fy(lad.f);
     if (p.y <= top) { p.y = top; p.climbing = false; p.onGround = true; p.floor = lad.f + 1; }
     else if (p.y >= bot) { p.y = bot; p.climbing = false; p.onGround = true; p.floor = lad.f; }
@@ -906,13 +981,16 @@ function updatePlayer(dt) {
   } else {
     p.vy += GRAV * dt;
   }
-  if (p.vx !== 0 && p.onGround) p.walkA += dt;
+  if (p.vx !== 0 && p.onGround) {
+    p.walkA += dt; p.stepT = (p.stepT || 0) - dt;
+    if (p.stepT <= 0) { p.stepT = turbo > 0 ? 0.16 : 0.22; p.stepAlt = !p.stepAlt; sfx.step(p.stepAlt); }
+  }
   p.x = clamp(p.x + p.vx * dt, LEFT + 6, RIGHT - 6);
   if (!p.onGround) {
     p.y += p.vy * dt;
     const ceil = fy(p.floor + 1) + SLAB;
     if (p.y - 18 < ceil) { p.y = ceil + 18; if (p.vy < 0) p.vy = 0; }
-    if (p.y >= fy(p.floor)) { p.y = fy(p.floor); p.vy = 0; p.onGround = true; }
+    if (p.y >= fy(p.floor)) { p.y = fy(p.floor); p.vy = 0; p.onGround = true; sfx.land(); }
   }
   p.hidden = p.onGround && p.vx === 0 &&
     objects.some(o => o.def.hide && o.floor === p.floor && p.x >= o.x + 2 && p.x <= o.x + o.def.w - 2);
@@ -963,7 +1041,7 @@ function finishPoop() {
     addScore(pts);
     popup(p.x, p.y - 26, '+' + pts, '#d8aa70');
   }
-  if (combo > 1) popup(p.x, p.y - 38, 'COMBO x' + combo, '#7cf');
+  if (combo > 1) { popup(p.x, p.y - 38, 'COMBO x' + combo, '#7cf'); sfx.combo(combo); }
   for (let i = 0; i < 10; i++) {
     parts.push({ x: p.x - p.facing * 4, y: p.y - 4, vx: rnd(-25, 25), vy: rnd(-40, -5), t: rnd(0.4, 0.9), g: 40, c: pick(['#7a9a30', '#9ab040', '#b8c860']) });
   }
@@ -1116,6 +1194,7 @@ function afterDeath() {
   if (lives <= 0) {
     state = 'gameover'; stateT = 1.5;
     saveHi();
+    sfx.gameOver();
   } else {
     resetRound();
     state = 'ready'; stateT = 1.4;
@@ -1150,7 +1229,7 @@ function render() {
   ctx.setTransform(S, 0, 0, S, 0, 0);
   ctx.imageSmoothingEnabled = false;
   R(0, 0, W, H, '#000');
-  if (state === 'title') { drawTitle(); return; }
+  if (state === 'title') { drawTitle(); if (menu) drawSettings(); return; }
   if (state === 'intro') { drawIntro(); return; }
   if (state === 'cutscene') { drawCutscene(); return; }
   if (state === 'victory') { drawVictory(); return; }
@@ -1160,6 +1239,7 @@ function render() {
   ctx.restore();
   drawHUD();
   drawOverlays();
+  if (menu) drawSettings();
 }
 
 function drawScene() {
@@ -1383,10 +1463,12 @@ function drawOverlays() {
   if (state === 'dying') {
     txtS(deathReason, W / 2, 190, '#ff3b3b', 16, 'center');
   }
-  if (paused) {
+  if (paused && !menu) {
     R(0, 0, W, H, 'rgba(0,0,0,0.6)');
-    txtS('PAUSED', W / 2, 180, '#fff', 16, 'center');
-    txt(TOUCH ? 'TAP TO RESUME' : 'PRESS P TO RESUME', W / 2, 210, '#aaa', 8, 'center');
+    txtS('PAUSED', W / 2, 160, '#fff', 16, 'center');
+    menuItem('RESUME', PAUSE_RES_Y, pauseSel === 0);
+    menuItem('SETTINGS', PAUSE_SET_Y, pauseSel === 1);
+    txt(TOUCH ? 'TAP AN OPTION' : 'ARROWS + ENTER  /  P: RESUME', W / 2, 250, '#888', 6, 'center');
   }
   if (state === 'clear') drawClear();
   if (state === 'gameover') drawGameOver();
@@ -1453,8 +1535,11 @@ function drawTitle() {
     ? ['D-PAD  MOVE & CLIMB', 'JUMP & POOP BUTTONS', 'DOWN ALSO POOPS   II  PAUSE']
     : ['ARROWS/WASD  MOVE & CLIMB', 'SPACE/Z  JUMP     X  POOP', 'P  PAUSE         M  MUTE'];
   ctl.forEach((r, i) => txt(r, W / 2, 246 + i * 12, '#7cf', 8, 'center'));
-  if (Math.floor(time * 2.5) % 2) txtS(TOUCH ? 'TAP TO START' : 'PRESS ENTER OR TAP TO START', W / 2, 290, '#ffd23a', 8, 'center');
-  txt('HI ' + String(hi).padStart(6, '0'), W / 2, 308, '#ff3b3b', 8, 'center');
+  if (!menu) {
+    menuItem('START GAME', TITLE_START_Y, titleSel === 0);
+    menuItem('SETTINGS', TITLE_SET_Y, titleSel === 1);
+  }
+  txt('HI ' + String(hi).padStart(6, '0'), W / 2, 314, '#ff3b3b', 8, 'center');
   // demo: pooper being chased along the street
   R(0, 372, W, 28, '#1a1a1a'); R(0, 372, W, 2, '#666');
   const px = ((time * 70) % (W + 140)) - 40;
@@ -1633,6 +1718,106 @@ function drawVictory() {
 }
 
 // ---------------------------------------------------------------------
+// Menus: title / pause options and the sound settings screen
+// ---------------------------------------------------------------------
+const TITLE_START_Y = 284, TITLE_SET_Y = 298, PAUSE_RES_Y = 196, PAUSE_SET_Y = 214;
+function inRow(y, rowY) { return y >= rowY - 5 && y < rowY + 13; }
+function menuItem(text, y, sel) {
+  if (sel) txtS('> ' + text + ' <', W / 2, y, Math.floor(time * 3) % 2 ? '#ffd23a' : '#fff', 8, 'center');
+  else txt(text, W / 2, y, '#8a8a8a', 8, 'center');
+}
+
+function updatePauseMenu() {
+  if (pressed.has('up') || pressed.has('down')) { pauseSel ^= 1; sfx.menuMove(); }
+  let act = pressed.has('start') || pressed.has('jump');
+  if (tapQ) { act = true; pauseSel = inRow(tapQ.y, PAUSE_SET_Y) ? 1 : 0; }
+  if (act) { if (pauseSel === 1) openSettings('pause'); else togglePause(); }
+}
+
+const SET_PX = 48, SET_PW = 320, ROW_H = 24, BAR_W = 100, BAR_X = SET_PX + SET_PW - 20 - BAR_W;
+const SLIDERS = { master: 'MASTER VOLUME', music: 'MUSIC', sfx: 'SOUND EFFECTS' };
+function setRows() { return ['sound', 'master', 'music', 'sfx', ...(SILENT_SWITCH ? ['silent'] : []), 'test', 'back']; }
+function setLayout() {
+  const n = setRows().length, h = 46 + n * ROW_H + 26;
+  const py = Math.round((H - h) / 2);
+  return { py, h, y0: py + 46 };
+}
+function openSettings(from) { menu = { from, sel: 0 }; sfx.menuSelect(); }
+function closeSettings() { menu = null; sfx.menuBack(); }
+function previewRow(row) {
+  if (row === 'music' && musicBus) { const prev = bus; bus = musicBus; tone('triangle', 110, 0, 0.25, 0.13); bus = prev; }
+  else sfx.menuMove();
+}
+function setSlider(row, v) {
+  v = clamp(Math.round(v), 0, 10);
+  if (v === settings[row]) return;
+  settings[row] = v; saveSettings(); previewRow(row);
+}
+function activateRow(row, dir = 1) {
+  if (row === 'sound') { settings.sound = !settings.sound; saveSettings(); sfx.menuSelect(); }
+  else if (row === 'silent') { settings.ignoreSilent = !settings.ignoreSilent; saveSettings(); sfx.menuSelect(); }
+  else if (SLIDERS[row]) setSlider(row, settings[row] + dir);
+  else if (row === 'test') { sfx.fart(false); sfx.plop(); }
+  else if (row === 'back') closeSettings();
+}
+function updateSettings() {
+  const rows = setRows();
+  if (pressed.has('up')) { menu.sel = (menu.sel + rows.length - 1) % rows.length; sfx.menuMove(); }
+  if (pressed.has('down')) { menu.sel = (menu.sel + 1) % rows.length; sfx.menuMove(); }
+  const row = rows[menu.sel];
+  if (pressed.has('left') || pressed.has('right')) {
+    const d = pressed.has('right') ? 1 : -1;
+    if (SLIDERS[row]) setSlider(row, settings[row] + d);
+    else if (row === 'sound' || row === 'silent') activateRow(row);
+  } else if ((pressed.has('start') || pressed.has('jump') || pressed.has('poop')) && !SLIDERS[row]) {
+    activateRow(row);
+  }
+  if (tapQ && menu) {
+    const { py, h, y0 } = setLayout();
+    const t = tapQ;
+    if (t.x < SET_PX || t.x > SET_PX + SET_PW || t.y < py || t.y > py + h) { closeSettings(); return; }
+    const i = Math.floor((t.y - (y0 - 6)) / ROW_H);
+    if (i < 0 || i >= rows.length) return;
+    menu.sel = i;
+    const r = rows[i];
+    if (SLIDERS[r]) { if (t.x >= BAR_X - 10) setSlider(r, (t.x - BAR_X) / BAR_W * 10 + 0.5); }
+    else activateRow(r);
+  }
+}
+function drawSettings() {
+  const rows = setRows(), { py, h, y0 } = setLayout();
+  R(0, 0, W, H, 'rgba(0,0,0,0.7)');
+  R(SET_PX, py, SET_PW, h, '#0b0b12');
+  panel(SET_PX, py, SET_PW, h, '#ffd23a');
+  txtS('SETTINGS', W / 2, py + 12, '#ffd23a', 16, 'center');
+  const right = SET_PX + SET_PW - 20;
+  rows.forEach((r, i) => {
+    const y = y0 + i * ROW_H, sel = i === menu.sel;
+    if (sel) R(SET_PX + 8, y - 6, SET_PW - 16, ROW_H - 4, 'rgba(255,210,58,0.14)');
+    const c = sel ? '#ffd23a' : '#ddd';
+    const arrows = v => (sel ? '< ' + v + ' >' : v);
+    if (r === 'sound') {
+      txt('SOUND', SET_PX + 16, y, c);
+      txt(arrows(settings.sound ? 'ON' : 'OFF'), right, y, settings.sound ? '#5f5' : '#f66', 8, 'right');
+    } else if (SLIDERS[r]) {
+      const v = settings[r], dim = !settings.sound;
+      txt(SLIDERS[r], SET_PX + 16, y, dim ? '#777' : c);
+      txt(v * 10 + '%', BAR_X - 8, y, dim ? '#666' : '#aaa', 6, 'right');
+      for (let k = 0; k < 10; k++) R(BAR_X + k * 10, y, 8, 8, k < v ? (dim ? '#4a6a4a' : '#5f5') : '#333');
+    } else if (r === 'silent') {
+      txt('SILENT SWITCH', SET_PX + 16, y, c);
+      txt(arrows(settings.ignoreSilent ? 'IGNORE' : 'MUTES'), right, y, '#7cf', 8, 'right');
+    } else if (r === 'test') {
+      txt('PLAY TEST SOUND', SET_PX + 16, y, c);
+    } else if (r === 'back') {
+      txt('BACK', SET_PX + 16, y, c);
+    }
+  });
+  txt(TOUCH ? 'TAP A ROW - TAP A BAR TO SET VOLUME' : 'UP/DOWN CHOOSE  LEFT/RIGHT ADJUST  ESC BACK',
+    W / 2, py + h - 16, '#888', 6, 'center');
+}
+
+// ---------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------
 let last = performance.now();
@@ -1640,7 +1825,10 @@ function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
   if (dt > 0.05) dt = 0.05;
-  if (!paused) update(dt); else pressed.clear();
+  if (menu) { time += dt; updateSettings(); pressed.clear(); }
+  else if (paused) { time += dt; updatePauseMenu(); pressed.clear(); }
+  else update(dt);
+  tapQ = null;
   musicTick();
   render();
   requestAnimationFrame(frame);
@@ -1652,6 +1840,10 @@ window.__SP = { get state() { return state; }, get player() { return player; }, 
   get objects() { return objects; }, get floorPoops() { return floorPoops; }, get extra() { return { gut, defiled, quota, exitOpen, lives, level, combo, bonus, stats }; },
   setState: s => { state = s; }, newGame, keys, pressed,
   goLevel: n => { level = n; startLevel(); }, LEVELS, TOTAL_LEVELS,
+  get menu() { return menu; }, get paused() { return paused; }, get titleSel() { return titleSel; }, get pauseSel() { return pauseSel; }, settings,
+  get gains() { return master ? { master: master.gain.value, music: musicBus.gain.value, sfx: sfxBus.gain.value } : null; },
+  initAudio, togglePause, tap: (x, y) => { tapQ = { x, y }; }, setLayout, setRows,
+  tick: (n = 1) => { for (let i = 0; i < n; i++) { if (menu) { time += 1 / 60; updateSettings(); pressed.clear(); } else if (paused) { time += 1 / 60; updatePauseMenu(); pressed.clear(); } else update(1 / 60); tapQ = null; } render(); },
   step: (n = 1) => { for (let i = 0; i < n; i++) { update(1 / 60); } render(); },
   set: o => { if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
 })();

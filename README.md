@@ -14,10 +14,14 @@ Inspired by classic early-80s single-screen ladder-and-girder arcade games, rebu
 | ↑ ↓ / W S | Climb ladders |
 | Space / Z | Jump |
 | X (or ↓ when not on a ladder) | Poop |
-| P / Esc | Pause |
-| M | Mute |
+| P / Esc | Pause menu (resume or settings) |
+| M | Sound on/off |
 
-On phones and tablets, on-screen touch controls appear automatically: a d-pad (you can slide your thumb between directions), JUMP and POOP buttons (DOWN also poops when you're not at a ladder), and a pause button in the top-right corner. Tap the screen to resume.
+On phones and tablets, on-screen touch controls appear automatically: a d-pad (you can slide your thumb between directions), JUMP and POOP buttons (DOWN also poops when you're not at a ladder), and a pause button in the top-right corner. Tap RESUME or SETTINGS in the pause menu.
+
+### Sound & settings
+
+Footsteps, ladder climbing, landings, hiding, combos, doors, menus and the level jingle all have their own synthesized sound effects, on top of the music. Open **SETTINGS** from the title screen or the pause menu to turn sound on or off, set master, music and sound-effects volume (arrow keys, or tap a bar), and play a test sound. On iPhone and iPad there's also a **SILENT SWITCH** option: by default the ring/silent switch mutes the game, or set it to IGNORE to hear the game anyway. Settings are saved on the device.
 
 ### The rules
 
