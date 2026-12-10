@@ -83,10 +83,12 @@ MIT
 
 ## iOS app (iPhone & iPad)
 
-The `ios/` folder is a native SwiftUI app that runs the game full screen in a `WKWebView`. When it builds, it copies `index.html`, `style.css` and `game.js` from the repo root into the app, so the game works offline and always matches the web version.
+The `ios/` folder is a native SwiftUI app that runs the game full screen in a `WKWebView`. When it builds, it copies `index.html`, `style.css`, `game.js` and the `fonts/` folder from the repo root into the app, so the game works offline and always matches the web version.
 
 1. Install Xcode 15 or newer, then open `ios/SerialPooper.xcodeproj`.
 2. Under *Signing & Capabilities*, pick your team. Change the bundle ID (`us.davlabs.serialpooper`) if you need to.
 3. Pick an iPhone or iPad (a simulator or a real device) and press Run.
 
 It runs on iOS 16+, in portrait or landscape. When you hold it sideways, the touch controls move to either side of the screen. The game pauses when the app goes to the background.
+
+The [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) font is bundled in `fonts/` under the SIL Open Font License (`fonts/OFL.txt`).

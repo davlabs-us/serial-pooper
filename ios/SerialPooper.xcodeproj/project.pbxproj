@@ -130,7 +130,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Bundle the HTML5 game from the repo root so the app works offline.\nset -e\nSRC=\"${PROJECT_DIR}/..\"\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/web\"\nmkdir -p \"$DEST\"\ncp \"$SRC/index.html\" \"$SRC/style.css\" \"$SRC/game.js\" \"$DEST/\"\n";
+			shellScript = "# Bundle the HTML5 game from the repo root so the app works offline.\nset -e\nSRC=\"${PROJECT_DIR}/..\"\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/web\"\nmkdir -p \"$DEST\"\ncp \"$SRC/index.html\" \"$SRC/style.css\" \"$SRC/game.js\" \"$DEST/\"\nmkdir -p \"$DEST/fonts\"\ncp \"$SRC/fonts/\"* \"$DEST/fonts/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
