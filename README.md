@@ -57,7 +57,9 @@ Extra lives at 20,000, 60,000, and 120,000 points.
 - **The CEO** (6F, gold crown): much longer vision and the fastest sprint in the building. Guards the Throne.
 - **Security cameras** (level 2+): sweeping spotlights. If one catches you, everyone on that floor comes running.
 
-Difficulty ramps each level: more workers, faster sprints, longer sight lines, more cameras, and higher quotas. Three different building layouts rotate as you climb.
+### 10 towers
+
+The game has **10 levels**, each a different office tower with its own layout. Reach the 6F EXIT to escape across the rooftops: a short cutscene shows the Pooper leaping to the next, taller tower, with a progress bar of all 10 buildings. Difficulty ramps every level: more workers, faster sprints, longer sight lines, more cameras, and higher quotas. Beat level 10 for the ending, a completion bonus (10,000), and a bonus for every life you have left (2,000 each).
 
 ## Run locally
 

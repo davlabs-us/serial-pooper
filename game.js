@@ -203,7 +203,7 @@ const FLOOR_INFO = [
   { label: '6F EXEC',  wall: '#4a3420', line: '#422e1c', trim: '#2c1c0e', carpet: '#9a2a2a' },
 ];
 
-const COMPANIES = ['SYNERGEX INC.', 'QUARTERLY HOLDINGS', 'BEIGE & BLAND LLP', 'MEGALITH TOWER', 'PAPERCLIP GLOBAL', 'SYNERGY SQUARED', 'TPS SOLUTIONS', 'LEVERAGE PARTNERS'];
+const COMPANIES = ['SYNERGEX INC.', 'QUARTERLY HOLDINGS', 'BEIGE & BLAND LLP', 'PAPERCLIP GLOBAL', 'TPS SOLUTIONS', 'LEVERAGE PARTNERS', 'SYNERGY SQUARED', 'MEGALITH TOWER', 'APEX MONOLITH BANK', 'MEGACORP WORLD HQ'];
 const TIPS = [
   'TIP: WORKERS SLIP ON FLOOR POOPS!',
   'TIP: STAND STILL IN A PLANT TO HIDE',
@@ -332,6 +332,83 @@ const LAYOUTS = [
     ] },
 ];
 
+// ---------------------------------------------------------------------
+// 10 levels: 3 hand-built towers + 7 generated (deterministic) towers
+// ---------------------------------------------------------------------
+const TOTAL_LEVELS = 10;
+const QUOTAS = [8, 9, 10, 11, 12, 12, 13, 13, 14, 15];
+const FLOOR_SETS = [
+  ['plant', 'cooler', 'desk', 'vending', 'plant'],
+  ['copier', 'printer', 'plant', 'fridge', 'coffee'],
+  ['cube', 'desk', 'coffee', 'cube', 'desk'],
+  ['server', 'server', 'printer', 'desk', 'plant'],
+  ['desk', 'cooler', 'plant', 'fridge', 'cube'],
+  ['trophy', 'plant', 'desk', 'chair', 'coffee'],
+];
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function genLayout(seed, minTargets) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const r = seeded(seed + attempt * 7919);
+    const ri = (a, b) => Math.floor(a + r() * (b - a + 1));
+    const ladders = [];
+    let ok = true;
+    for (let f = 0; f < 5 && ok; f++) {
+      const arrivals = ladders.filter(l => l[0] === f - 1).map(l => l[1]);
+      const xs = [];
+      for (let k = 0; k < 2 && ok; k++) {
+        let placed = false;
+        for (let t = 0; t < 80; t++) {
+          const x = ri(20, 376);
+          if (xs.some(o => Math.abs(o - x) < 120) || arrivals.some(o => Math.abs(o - x) < 30)) continue;
+          xs.push(x); placed = true; break;
+        }
+        if (!placed) ok = false;
+      }
+      xs.forEach(x => ladders.push([f, x]));
+    }
+    if (!ok) continue;
+    const tops = ladders.filter(l => l[0] === 4).map(l => l[1] + 7);
+    const exitOpts = [14, 110, 205, 300, 382].filter(x => tops.every(t => Math.abs(t - (x + 10)) > 50));
+    if (!exitOpts.length) continue;
+    const exit = exitOpts[ri(0, exitOpts.length - 1)];
+    const bottoms = ladders.filter(l => l[0] === 0).map(l => l[1] + 7);
+    let start = null;
+    for (let t = 0; t < 50; t++) { const x = ri(30, 380); if (bottoms.every(b => Math.abs(b - x) > 50)) { start = x; break; } }
+    if (start === null) continue;
+    const objs = [];
+    for (let f = 0; f < FLOORS; f++) {
+      const blocked = ladders.filter(l => l[0] === f || l[0] + 1 === f).map(l => [l[1] - 4, l[1] + 18]);
+      if (f === 5) blocked.push([exit - 8, exit + 28]);
+      if (f === 0) blocked.push([start - 12, start + 12]);
+      for (const type of FLOOR_SETS[f]) {
+        const w = OBJ[type].w;
+        for (let t = 0; t < 80; t++) {
+          const x = ri(12, 396 - w), a = x - 5, b = x + w + 5;
+          if (blocked.some(([c, d]) => b > c && a < d)) continue;
+          blocked.push([x, x + w]); objs.push([f, type, x]); break;
+        }
+      }
+    }
+    if (objs.filter(o => !OBJ[o[1]].hide).length < minTargets) continue;
+    return { start, exit, ladders, objs };
+  }
+  return null;
+}
+const LEVELS = [...LAYOUTS];
+for (let L = LAYOUTS.length + 1; L <= TOTAL_LEVELS; L++) {
+  LEVELS.push(genLayout(L * 1013, QUOTAS[L - 1] + 3) || LAYOUTS[(L - 1) % LAYOUTS.length]);
+}
+const TOWER_COLORS = ['#2b3a55', '#4a4058', '#3c5450', '#2e3a4e', '#5a4a48', '#3a3a5a', '#4a3a2a', '#2a4a5a', '#5a2e38', '#1e1e2a'];
+
 const FOODS = {
   burrito: { gut: 2, pts: 50, name: 'BURRITO' },
   donut: { gut: 1, pts: 30, name: 'DONUT' },
@@ -454,7 +531,7 @@ let objects = [], ladders = [], workers = [], cameras = [], foods = [], floorPoo
 let player = null, quota = 8, defiled = 0, exitOpen = false, bonus = 5000, bonusTick = 0;
 let combo = 1, comboClean = true, lastPoopT = -99, lastEmptyMsg = -99, foodT = 0;
 let stats = { spotted: 0, slips: 0 }, clearInfo = null, spotFlash = 0, banner = null, shake = 0, deathReason = '';
-let extraLifeAwarded = 0, newHi = false;
+let extraLifeAwarded = 0, newHi = false, cut = { jumped: false }, fireworks = [], fwT = 0, victoryInfo = null;
 
 function newGame() {
   score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false;
@@ -463,13 +540,13 @@ function newGame() {
 }
 
 function startLevel() {
-  layout = LAYOUTS[(level - 1) % LAYOUTS.length];
+  layout = LEVELS[level - 1];
   objects = layout.objs.map(([f, type, x]) => ({ floor: f, type, x, def: OBJ[type], defiled: false }));
   ladders = layout.ladders.map(([f, x]) => ({ f, x }));
   bg = buildBackground();
   floorPoops = []; foods = []; parts = []; popups = [];
   foodT = 2;
-  quota = Math.min(6 + level * 2, 16);
+  quota = QUOTAS[level - 1];
   defiled = 0; exitOpen = false;
   stats = { spotted: 0, slips: 0 };
   gut = Math.max(gut, 3); turbo = 0;
@@ -510,7 +587,7 @@ function spawnWorkers() {
       state: 'patrol', pause: 0, walkT: 2, v: 0, lastX: x, lostT: 0, searchT: 0, lookT: 0, stun: 0,
       anim: rnd(0, 1), bubbleT: 0,
       pSpeed: (type === 'ceo' ? 26 : 20) + L * 2.2 + rnd(-3, 3),
-      cMax: Math.min(84 + L * 4, 120) + (type === 'ceo' ? 8 : 0) + (type === 'guard' ? 4 : 0),
+      cMax: Math.min(84 + L * 3, 112) + (type === 'ceo' ? 8 : 0) + (type === 'guard' ? 4 : 0),
       vision: Math.min(95 + L * 6, 150) + (type === 'ceo' ? 35 : 0),
       frames: workerFrames(type),
     });
@@ -712,7 +789,19 @@ function update(dt) {
     case 'ready': stateT -= dt; if (stateT <= 0) state = 'play'; break;
     case 'play': updatePlay(dt); break;
     case 'dying': stateT -= dt; player.deathSpin += dt * 14; if (stateT <= 0) afterDeath(); break;
-    case 'clear': stateT += dt; if (stateT > 5 || (go && stateT > 2.5)) { level++; startLevel(); } break;
+    case 'clear':
+      stateT += dt;
+      if (stateT > 5 || (go && stateT > 2.5)) {
+        if (level >= TOTAL_LEVELS) startVictory();
+        else { state = 'cutscene'; stateT = 0; cut = { jumped: false }; }
+      }
+      break;
+    case 'cutscene':
+      stateT += dt;
+      if (!cut.jumped && stateT >= CUT.jump) { cut.jumped = true; sfx.jump(); }
+      if (stateT > CUT.end || (go && stateT > 0.8)) { level++; startLevel(); }
+      break;
+    case 'victory': updateVictory(dt); if (go && stateT > 3) state = 'title'; break;
     case 'gameover': stateT -= dt; if (go && stateT <= 0) { state = 'title'; } break;
   }
   pressed.clear();
@@ -1021,6 +1110,8 @@ function render() {
   R(0, 0, W, H, '#000');
   if (state === 'title') { drawTitle(); return; }
   if (state === 'intro') { drawIntro(); return; }
+  if (state === 'cutscene') { drawCutscene(); return; }
+  if (state === 'victory') { drawVictory(); return; }
   ctx.save();
   if (shake > 0) ctx.translate(Math.round(rnd(-2, 2)), Math.round(rnd(-2, 2)));
   drawScene();
@@ -1213,7 +1304,7 @@ function drawHUD() {
   txt(String(score).padStart(6, '0'), 16, 17);
   txt('HIGH SCORE', W / 2, 6, '#ff3b3b', 8, 'center');
   txt(String(Math.max(hi, score)).padStart(6, '0'), W / 2, 17, '#fff', 8, 'center');
-  txt('L=' + String(level).padStart(2, '0'), 404, 6, '#3bb4ff', 8, 'right');
+  txt('L=' + level + '/' + TOTAL_LEVELS, 404, 6, '#3bb4ff', 8, 'right');
   for (let i = 0; i < Math.min(lives - 1, 6); i++) drawSprite(LIFE_ICON, 392 - i * 14, 17);
 
   txt('GUT', 8, 36, '#c8a060');
@@ -1276,7 +1367,7 @@ function drawClear() {
     }
   });
   if (t > 2.6) txt('SCORE ' + String(score).padStart(6, '0'), W / 2, 252, '#ffd23a', 8, 'center');
-  if (t > 2.6 && Math.floor(time * 3) % 2) txt('NEXT LEVEL...', W / 2, 270, '#aaa', 6, 'center');
+  if (t > 2.6 && Math.floor(time * 3) % 2) txt(level >= TOTAL_LEVELS ? 'THE CITY IS YOURS...' : 'TO THE ROOFTOP...', W / 2, 270, '#aaa', 6, 'center');
 }
 
 function drawGameOver() {
@@ -1308,7 +1399,7 @@ function drawTitle() {
   ctx.drawImage(BIG_POOP, W / 2 - 28, 104, 56, 44);
   drawStink(W / 2, 106);
   const rules = [
-    'SNEAK THROUGH THE OFFICE TOWER',
+    'SNEAK THROUGH 10 OFFICE TOWERS',
     'EAT FOOD TO FILL YOUR GUT',
     'POOP ON OFFICE STUFF FOR POINTS',
     "DON'T GET SEEN - HIDE IN PLANTS",
@@ -1333,13 +1424,14 @@ function drawTitle() {
 
 function drawIntro() {
   R(0, 0, W, H, '#000');
-  txtS('LEVEL ' + level, W / 2, 96, '#ff3b3b', 16, 'center');
+  txtS('LEVEL ' + level + ' OF ' + TOTAL_LEVELS, W / 2, 96, '#ff3b3b', 16, 'center');
+  if (level === TOTAL_LEVELS && Math.floor(time * 3) % 2) txt('*** FINAL LEVEL ***', W / 2, 74, '#ffd23a', 8, 'center');
   txt(company, W / 2, 126, '#fff', 8, 'center');
   // mini tower
   const tx = W / 2 - 30;
   for (let f = 0; f < FLOORS; f++) {
     const y = 250 - f * 14;
-    R(tx, y, 60, 12, FLOOR_INFO[f].wall);
+    R(tx, y, 60, 12, f % 2 ? TOWER_COLORS[level - 1] : FLOOR_INFO[f].wall);
     R(tx, y + 12, 60, 2, '#b8282e');
     for (let i = 0; i < 4; i++) R(tx + 6 + i * 14, y + 3, 8, 6, Math.floor(time * 3 + f + i) % 7 ? '#ffd86a' : '#223');
   }
@@ -1348,6 +1440,152 @@ function drawIntro() {
   txt('THEN ESCAPE VIA THE 6F EXIT', W / 2, 298, '#ffd23a', 8, 'center');
   if (cameras.length) txt('WARNING: SECURITY CAMERAS', W / 2, 320, '#f66', 8, 'center');
   txt(tip, W / 2, 344, '#7cf', 8, 'center');
+}
+
+// ---------------------------------------------------------------------
+// Level-transition cutscene: escape across the rooftops to the next tower
+// ---------------------------------------------------------------------
+const CUT = { exitDoor: 0.35, runEnd: 1.5, jump: 1.6, land: 2.3, door: 3.1, end: 4.8 };
+const ROOF_A = 262, ROOF_B = 236, EDGE_A = 168, EDGE_B = 236;
+function drawTower(x, roofY, w, wall, seed) {
+  R(x, roofY, w, H - roofY, wall);
+  R(x, roofY, w, 2, 'rgba(255,255,255,0.12)');
+  R(x - 3, roofY - 4, w + 6, 4, '#4a4a55');
+  for (let yy = roofY + 12; yy < H; yy += 18)
+    for (let xx = x + 8; xx < x + w - 10; xx += 16) {
+      const lit = ((xx * 7 + yy * 13 + seed * 31) % 5) < 2;
+      R(xx, yy, 8, 10, lit ? '#ffd86a' : '#141a3a');
+    }
+}
+function drawRoofDoor(x, roofY, open) {
+  R(x - 2, roofY - 26, 22, 26, '#3a3a44');
+  R(x + 2, roofY - 22, 14, 22, open ? '#fff0b0' : '#6a4a2a');
+  if (open) { ctx.fillStyle = 'rgba(255,240,170,0.18)'; ctx.fillRect(x - 14, roofY - 22, 46, 22); }
+}
+function drawNightSky() {
+  R(0, 0, W, H, '#070a1c');
+  R(0, 0, W, 120, '#05071a');
+  for (const s of STARS) if ((Math.floor(time * 2 + s.p) % 6) !== 0) R(Math.round(s.x), Math.round(s.y), 1, 1, '#aab');
+  ctx.fillStyle = '#f2ecc8'; ctx.beginPath(); ctx.arc(352, 58, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#070a1c'; ctx.beginPath(); ctx.arc(345, 53, 14, 0, Math.PI * 2); ctx.fill();
+  for (const b of SKYLINE) R(Math.round(b.x), Math.round(330 - b.h * 0.9), Math.round(b.w), Math.round(b.h * 0.9) + 70, '#0d1128');
+}
+function drawProgress(cleared, nextBlink) {
+  R(0, 344, W, 56, 'rgba(0,0,0,0.8)');
+  txt('BUILDINGS', 8, 348, '#888', 6);
+  for (let i = 0; i < TOTAL_LEVELS; i++) {
+    const bx = 30 + i * 37, bh = 12 + i * 2.6, by = 386 - bh;
+    let col = '#2a2a34';
+    if (i < cleared) col = TOWER_COLORS[i];
+    else if (i === cleared && nextBlink) col = Math.floor(time * 4) % 2 ? '#ffd23a' : '#6a5a20';
+    R(bx, Math.round(by), 22, Math.round(bh), col);
+    for (let wy = by + 3; wy < 382; wy += 5) R(bx + 4, Math.round(wy), 3, 2, i < cleared ? '#ffd86a' : '#111');
+    if (i < cleared) drawSprite(POOP_IMG, bx + 7, Math.round(by) - 5);
+    txt(String(i + 1), bx + 11, 390, i === cleared ? '#ffd23a' : '#777', 6, 'center');
+  }
+}
+
+function drawCutscene() {
+  const t = stateT, L = level;
+  drawNightSky();
+  // current tower (left) and next, taller tower (right)
+  drawTower(-10, ROOF_A, EDGE_A + 10, TOWER_COLORS[L - 1], L);
+  drawTower(EDGE_B, ROOF_B, W - EDGE_B + 10, TOWER_COLORS[L], L + 1);
+  // rooftop props
+  R(30, ROOF_A - 12, 24, 12, '#5a5a66'); R(34, ROOF_A - 10, 16, 2, '#3a3a44');
+  R(372, ROOF_B - 40, 2, 40, '#888'); R(370, ROOF_B - 44, 6, 4, Math.floor(time * 2) % 2 ? '#f33' : '#600');
+  // billboard on the next tower
+  R(306, ROOF_B - 34, 106, 22, '#111'); R(308, ROOF_B - 32, 102, 18, '#2a2416');
+  txt('NEXT:', 359, ROOF_B - 30, '#ffd23a', 6, 'center');
+  const nm = COMPANIES[L], fs = nm.length > 16 ? 5 : 6;
+  txt(nm, 359, ROOF_B - 21, '#fff', fs, 'center');
+  // doors
+  drawRoofDoor(96, ROOF_A, t > CUT.exitDoor && t < CUT.runEnd + 1.2);
+  drawRoofDoor(290, ROOF_B, t > CUT.land + 0.3 && t < CUT.door + 0.5);
+
+  // the pooper
+  let px, py, img = PF.stand, alpha = 1;
+  const run = Math.floor(time * 12) % 2 ? PF.w1 : PF.w2;
+  if (t < CUT.exitDoor) { alpha = 0; px = 105; py = ROOF_A; }
+  else if (t < CUT.runEnd) { const k = (t - CUT.exitDoor) / (CUT.runEnd - CUT.exitDoor); px = 105 + (EDGE_A - 6 - 105) * k; py = ROOF_A; img = run; }
+  else if (t < CUT.jump) { px = EDGE_A - 6; py = ROOF_A; img = PF.squat; }
+  else if (t < CUT.land) {
+    const k = (t - CUT.jump) / (CUT.land - CUT.jump);
+    px = (EDGE_A - 6) + (EDGE_B + 14 - (EDGE_A - 6)) * k;
+    py = ROOF_A + (ROOF_B - ROOF_A) * k - Math.sin(k * Math.PI) * 60;
+    img = PF.jump;
+  } else if (t < CUT.door) { const k = (t - CUT.land) / (CUT.door - CUT.land); px = EDGE_B + 14 + (299 - EDGE_B - 14) * k; py = ROOF_B; img = run; }
+  else { px = 299; py = ROOF_B; alpha = Math.max(0, 1 - (t - CUT.door) * 3); }
+  if (alpha > 0) { ctx.globalAlpha = alpha; drawSprite(img, px - 6, py - 18); ctx.globalAlpha = 1; }
+  // speed lines during the leap
+  if (t >= CUT.jump && t < CUT.land) for (let i = 1; i <= 3; i++) R(Math.round(px - 10 - i * 6), Math.round(py - 10 + i * 2), 4, 1, 'rgba(255,255,255,0.5)');
+
+  // angry worker chasing to the edge
+  if (t > 0.8) {
+    const k = clamp((t - 0.8) / 1.0, 0, 1);
+    const wx = 105 + (EDGE_A - 16 - 105) * k;
+    const fr = k < 1 ? DEMO_WORKER[1 + (Math.floor(time * 14) % 2)] : DEMO_WORKER[0];
+    drawSprite(fr, wx - 6 + (k >= 1 ? Math.round(Math.sin(time * 30)) : 0), ROOF_A - 20);
+    R(Math.round(wx) - 5, ROOF_A - 36, 11, 11, '#fff'); txt(k < 1 ? '!' : '?', Math.round(wx) + 1, ROOF_A - 34, k < 1 ? '#f22' : '#d90', 8, 'center');
+    if (k >= 1 && t < CUT.door + 0.6) txtS('GET BACK HERE!', 92, ROOF_A - 52, '#fff', 6, 'center');
+  }
+
+  // titles
+  if (t < CUT.land) {
+    txtS('LEVEL ' + L + ' CLEARED!', W / 2, 40, '#5f5', 16, 'center');
+    txt(COMPANIES[L - 1] + ' HAS BEEN DEFILED', W / 2, 66, '#ccc', 6, 'center');
+  } else {
+    txtS('LEVEL ' + (L + 1) + ' / ' + TOTAL_LEVELS, W / 2, 40, '#ffd23a', 16, 'center');
+    txt(L + 1 === TOTAL_LEVELS ? 'THE FINAL TOWER...' : 'ON TO ' + COMPANIES[L], W / 2, 66, '#fff', 8, 'center');
+  }
+  drawProgress(L, t >= CUT.land);
+  if (t > 0.8 && Math.floor(time * 2) % 2) txt('SPACE: SKIP', W - 6, 4, '#666', 6, 'right');
+}
+
+// ---------------------------------------------------------------------
+// Victory ending after level 10
+// ---------------------------------------------------------------------
+function startVictory() {
+  state = 'victory'; stateT = 0; fireworks = []; fwT = 0;
+  victoryInfo = { complete: 10000, lives: lives * 2000 };
+  addScore(victoryInfo.complete + victoryInfo.lives);
+  if (score > hi) { hi = score; newHi = true; try { localStorage.setItem(HI_KEY, String(hi)); } catch (e) {} }
+  sfx.oneup();
+}
+function updateVictory(dt) {
+  stateT += dt; fwT -= dt;
+  if (fwT <= 0) {
+    fwT = rnd(0.35, 0.7);
+    const cx = rnd(40, W - 40), cy = rnd(50, 170), col = pick(['#ff3b3b', '#ffd23a', '#3bb4ff', '#7f7', '#f6f', '#fff', '#c8762a']);
+    for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2, sp = rnd(40, 90); fireworks.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: rnd(0.8, 1.4), c: col }); }
+    noise(0.25, 0.08, 1500); tone('sine', rnd(500, 900), 200, 0.3, 0.04);
+  }
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    const f = fireworks[i]; f.t -= dt; f.vy += 50 * dt; f.x += f.vx * dt; f.y += f.vy * dt;
+    if (f.t <= 0) fireworks.splice(i, 1);
+  }
+}
+function drawVictory() {
+  const t = stateT;
+  drawNightSky();
+  for (const f of fireworks) { ctx.globalAlpha = Math.min(1, f.t * 1.5); R(Math.round(f.x), Math.round(f.y), 2, 2, f.c); }
+  ctx.globalAlpha = 1;
+  // the tallest tower, crowned with a giant poop
+  drawTower(W / 2 - 50, 250, 100, TOWER_COLORS[TOTAL_LEVELS - 1], 99);
+  ctx.drawImage(BIG_POOP, W / 2 - 28, 206, 56, 44);
+  drawStink(W / 2, 208);
+  const dance = Math.floor(time * 4) % 2;
+  drawSprite(dance ? PF.jump : PF.stand, W / 2 + 34, 232 - (dance ? 4 : 0), Math.floor(time * 2) % 2 === 0);
+  txtS('YOU DID IT!', W / 2, 28, '#ffd23a', 16, 'center');
+  txt('ALL 10 TOWERS DEFILED', W / 2, 54, '#fff', 8, 'center');
+  txt('THE SERIAL POOPER STRIKES AGAIN', W / 2, 68, '#c8a060', 6, 'center');
+  panel(W / 2 - 120, 262, 240, 78, '#ffd23a');
+  if (t > 0.6) { txt('COMPLETION BONUS', W / 2 - 108, 272, '#7cf'); txt(String(victoryInfo.complete), W / 2 + 108, 272, '#fff', 8, 'right'); }
+  if (t > 1.2) { txt('LIVES BONUS', W / 2 - 108, 288, '#7f7'); txt(String(victoryInfo.lives), W / 2 + 108, 288, '#fff', 8, 'right'); }
+  if (t > 1.8) { txt('FINAL SCORE', W / 2 - 108, 308, '#ffd23a'); txt(String(score).padStart(6, '0'), W / 2 + 108, 308, '#fff', 8, 'right'); }
+  if (t > 1.8 && newHi && Math.floor(time * 4) % 2) txt('NEW HIGH SCORE!', W / 2, 324, '#ff3b3b', 8, 'center');
+  drawProgress(TOTAL_LEVELS, false);
+  if (t > 3 && Math.floor(time * 2) % 2) txtS('PRESS ENTER', W / 2, 186, '#fff', 8, 'center');
 }
 
 // ---------------------------------------------------------------------
@@ -1369,6 +1607,7 @@ requestAnimationFrame(frame);
 window.__SP = { get state() { return state; }, get player() { return player; }, get workers() { return workers; }, get score() { return score; },
   get objects() { return objects; }, get floorPoops() { return floorPoops; }, get extra() { return { gut, defiled, quota, exitOpen, lives, level, combo, bonus, stats }; },
   setState: s => { state = s; }, newGame, keys, pressed,
+  goLevel: n => { level = n; startLevel(); }, LEVELS, TOTAL_LEVELS,
   step: (n = 1) => { for (let i = 0; i < n; i++) { update(1 / 60); } render(); },
   set: o => { if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
 })();
