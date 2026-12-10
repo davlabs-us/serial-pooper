@@ -21,7 +21,7 @@ On phones and tablets, on-screen touch controls appear automatically: a d-pad (y
 
 ### Sound & settings
 
-Footsteps, ladder climbing, landings, hiding, combos, doors, menus and the level jingle all have their own synthesized sound effects, on top of the music. Open **SETTINGS** from the title screen or the pause menu to turn sound on or off, set master, music and sound-effects volume (arrow keys, or tap a bar), and play a test sound. On iPhone and iPad there's also a **SILENT SWITCH** option: by default the ring/silent switch mutes the game, or set it to IGNORE to hear the game anyway. In the iOS app there's also a **VIBRATION** option for haptic feedback (poops, slips, getting spotted or busted, clearing a tower). Settings are saved on the device.
+Footsteps, ladder climbing, landings, hiding, combos, doors, menus and the level jingle all have their own synthesized sound effects, on top of the music. Open **SETTINGS** from the title screen or the pause menu to turn sound on or off, set master, music and sound-effects volume (arrow keys, or tap a bar), and play a test sound. On iPhone and iPad there's also a **SILENT SWITCH** option: by default the ring/silent switch mutes the game, or set it to IGNORE to hear the game anyway. The iOS app also sells an optional **GOLD POOP** upgrade (title screen → GOLD POOP, $999.99, cosmetic only): once bought, every poop in the game is solid gold. It uses StoreKit 2 (`ios/SerialPooper/StoreBridge.swift`); the web version has no shop. There's also a **VIBRATION** option for haptic feedback (poops, slips, getting spotted or busted, clearing a tower). Settings are saved on the device.
 
 ### The rules
 

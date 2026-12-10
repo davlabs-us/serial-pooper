@@ -16,8 +16,11 @@ struct GameView: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: Self.scheme)
         config.userContentController.add(HapticBridge(), name: "haptic")
+        let store = StoreBridge()
+        config.userContentController.add(store, name: "store")
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        store.webView = webView
         webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black

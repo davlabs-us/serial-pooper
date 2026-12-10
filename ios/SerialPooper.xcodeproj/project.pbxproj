@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* SerialPooperApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* SerialPooperApp.swift */; };
 		A10000000000000000000002 /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* GameView.swift */; };
+		A10000000000000000000007 /* StoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* StoreBridge.swift */; };
 		A10000000000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* Assets.xcassets */; };
 		A10000000000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -20,6 +21,8 @@
 		A20000000000000000000004 /* Serial Pooper.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Serial Pooper.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A20000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000000000000000000007 /* StoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreBridge.swift; sourceTree = "<group>"; };
+		A20000000000000000000008 /* Configuration.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = Configuration.storekit; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,6 +49,8 @@
 			children = (
 				A20000000000000000000001 /* SerialPooperApp.swift */,
 				A20000000000000000000002 /* GameView.swift */,
+				A20000000000000000000007 /* StoreBridge.swift */,
+				A20000000000000000000008 /* Configuration.storekit */,
 				A20000000000000000000003 /* Assets.xcassets */,
 				A20000000000000000000005 /* PrivacyInfo.xcprivacy */,
 				A20000000000000000000006 /* Info.plist */,
@@ -147,6 +152,7 @@
 			files = (
 				A10000000000000000000001 /* SerialPooperApp.swift in Sources */,
 				A10000000000000000000002 /* GameView.swift in Sources */,
+				A10000000000000000000007 /* StoreBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

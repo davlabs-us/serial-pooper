@@ -179,6 +179,23 @@ const BIG_POOP = makeSprite([
   '.bbbbbbbbbbbb.',
 ], { b: '#6b3e12', B: '#a0642a', w: '#fff', k: '#111' });
 
+// Gold Poop (in-app purchase in the iOS app): every poop is drawn with these instead.
+const GOLD_POOP_IMG = makeSprite(['....b...', '...bb...', '..bBbb..', '.bbbbBb.', 'bBbbbbbb'], { b: '#c99a1e', B: '#fff1a0' });
+const GOLD_POOP_HUD = makeSprite(['....b...', '...bb...', '..bBbb..', '.bbbbBb.', 'bBbbbbbb'], { b: '#e8b820', B: '#fff6c0' });
+const GOLD_BIG_POOP = makeSprite([
+  '......bb......',
+  '.....bBb......',
+  '....bbbbb.....',
+  '...bBbbbbbbb..',
+  '..bbbbbbbbbb..',
+  '..bwkbbbbwkb..',
+  '.bbwkbbbbwkbb.',
+  '.bbbbbbbbbbbb.',
+  'bBbbbkkkkbbbbb',
+  'bbbbbbkkbbbbBb',
+  '.bbbbbbbbbbbb.',
+], { b: '#d4a422', B: '#fff1a0', w: '#fff', k: '#3a2800' });
+
 const SKINS = ['#f2c49a', '#d9a066', '#a86a3c', '#7a4a2a', '#ffd9b8'];
 const HAIRS = ['#2a1a0a', '#5a3214', '#d8b050', '#111111', '#a8401c', '#9a9a9a'];
 const SHIRTS = ['#eeeeee', '#8ab8e8', '#e8a8c8', '#a8d898', '#f0d878', '#d8c8f0'];
@@ -433,6 +450,31 @@ const HAPTICS = window.webkit && window.webkit.messageHandlers && window.webkit.
 function buzz(kind) {
   if (HAPTICS && settings.haptics) try { HAPTICS.postMessage(kind); } catch (e) {}
 }
+
+// In the iOS app, a native StoreKit bridge sells the Gold Poop upgrade. The app calls
+// window.__spStore({ owned, price, state, message }) whenever anything changes.
+// (On the web there is no store: no shop, and poop is always brown.)
+const STORE = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.store) || window.__spStoreMock || null;
+const GOLD_KEY = 'serialPooperGold';
+const store = { owned: false, price: null, state: 'loading', message: '' };
+if (STORE) try { store.owned = localStorage.getItem(GOLD_KEY) === '1'; } catch (e) {} // cached until StoreKit answers
+function storeSend(action) { if (STORE) try { STORE.postMessage({ action }); } catch (e) {} }
+window.__spStore = msg => {
+  const wasOwned = store.owned;
+  Object.assign(store, msg);
+  try { localStorage.setItem(GOLD_KEY, store.owned ? '1' : '0'); } catch (e) {}
+  if (store.owned && !wasOwned) { sfx.oneup(); buzz('success'); }
+};
+storeSend('load');
+const gold = () => !!STORE && store.owned;
+const poopImg = () => (gold() ? GOLD_POOP_IMG : POOP_IMG);
+const poopColor = () => (gold() ? '#d4a422' : '#6b3e12');
+// a little twinkle on gold poops
+function sparkle(x, y) {
+  if (!gold()) return;
+  const ph = (time * 1.6 + x * 0.37) % 3;
+  if (ph < 0.35) { const sx = Math.round(x + ((x * 7) % 6)), sy = Math.round(y + 1); R(sx, sy - 1, 1, 3, '#fff'); R(sx - 1, sy, 3, 1, '#fff'); }
+}
 function nativeAudio() {
   if (!SILENT_SWITCH) return;
   const type = settings.ignoreSilent ? 'playback' : 'ambient';
@@ -591,7 +633,7 @@ let player = null, quota = 8, defiled = 0, exitOpen = false, bonus = 5000, bonus
 let combo = 1, comboClean = true, lastPoopT = -99, lastEmptyMsg = -99, foodT = 0;
 let stats = { spotted: 0, slips: 0 }, clearInfo = null, spotFlash = 0, banner = null, shake = 0, deathReason = '';
 let extraLifeAwarded = 0, newHi = false, cut = { jumped: false }, fireworks = [], fwT = 0, victoryInfo = null;
-let menu = null, titleSel = 0, pauseSel = 0, tapQ = null; // menu: open settings screen { from, sel }
+let menu = null, shop = null, titleSel = 0, pauseSel = 0, tapQ = null; // menu: open settings screen { from, sel }
 
 function newGame() {
   score = 0; lives = 3; level = 1; gut = 3; extraLifeAwarded = 0; newHi = false; hiAtStart = hi;
@@ -784,7 +826,7 @@ function togglePause() {
 
 window.addEventListener('keydown', e => {
   initAudio();
-  if (e.code === 'KeyP' || e.code === 'Escape') { if (menu) closeSettings(); else togglePause(); e.preventDefault(); return; }
+  if (e.code === 'KeyP' || e.code === 'Escape') { if (menu) closeSettings(); else if (shop) closeShop(); else togglePause(); e.preventDefault(); return; }
   if (e.code === 'KeyM') { toggleMute(); return; }
   const k = KEYMAP[e.code];
   if (k) { e.preventDefault(); press(k); }
@@ -890,9 +932,11 @@ function update(dt) {
   const go = pressed.has('start') || pressed.has('jump') || !!tapQ;
   switch (state) {
     case 'title': {
-      if (pressed.has('up') || pressed.has('down')) { titleSel ^= 1; sfx.menuMove(); }
-      if (tapQ) titleSel = inRow(tapQ.y, TITLE_SET_Y) ? 1 : 0;
-      if (go) { if (titleSel === 1) openSettings('title'); else newGame(); }
+      const nItems = STORE ? 3 : 2;
+      if (pressed.has('up')) { titleSel = (titleSel + nItems - 1) % nItems; sfx.menuMove(); }
+      if (pressed.has('down')) { titleSel = (titleSel + 1) % nItems; sfx.menuMove(); }
+      if (tapQ) titleSel = inRow(tapQ.y, TITLE_SET_Y) ? 1 : STORE && inRow(tapQ.y, TITLE_GOLD_Y) ? 2 : 0;
+      if (go) { if (titleSel === 1) openSettings('title'); else if (titleSel === 2) openShop(); else newGame(); }
       break;
     }
     case 'intro': stateT -= dt; if (stateT <= 0 || (go && stateT < 2.4)) { state = 'ready'; stateT = 1.4; } break;
@@ -1131,7 +1175,7 @@ function slip(w) {
   addScore(pts);
   popup(w.x, fy(w.floor) - 30, 'SLIP! ' + pts, '#7f7');
   sfx.slip(); buzz('heavy');
-  for (let i = 0; i < 8; i++) parts.push({ x: w.x, y: fy(w.floor) - 2, vx: rnd(-50, 50), vy: rnd(-60, -20), t: rnd(0.3, 0.7), g: 200, c: '#6b3e12' });
+  for (let i = 0; i < 8; i++) parts.push({ x: w.x, y: fy(w.floor) - 2, vx: rnd(-50, 50), vy: rnd(-60, -20), t: rnd(0.3, 0.7), g: 200, c: poopColor() });
 }
 
 function updateCamera(c, dt) {
@@ -1238,7 +1282,7 @@ function render() {
   ctx.setTransform(S, 0, 0, S, 0, 0);
   ctx.imageSmoothingEnabled = false;
   R(0, 0, W, H, '#000');
-  if (state === 'title') { drawTitle(); if (menu) drawSettings(); return; }
+  if (state === 'title') { drawTitle(); if (menu) drawSettings(); if (shop) drawShop(); return; }
   if (state === 'intro') { drawIntro(); return; }
   if (state === 'cutscene') { drawCutscene(); return; }
   if (state === 'victory') { drawVictory(); return; }
@@ -1261,7 +1305,7 @@ function drawScene() {
   for (const w of workers) drawVisionCone(w);
   drawExit();
   for (const o of objects) drawObject(o);
-  for (const fp of floorPoops) drawSprite(POOP_IMG, fp.x - 4, fy(fp.floor) - 5);
+  for (const fp of floorPoops) { drawSprite(poopImg(), fp.x - 4, fy(fp.floor) - 5); sparkle(fp.x - 3, fy(fp.floor) - 5); }
   for (const f of foods) drawFood(f);
   for (const w of workers) drawWorker(w);
   drawPlayer();
@@ -1279,7 +1323,8 @@ function drawObject(o) {
   d.draw(o.x, b);
   if (o.defiled) {
     const cx = o.x + d.w / 2, top = b - d.h;
-    drawSprite(POOP_IMG, cx - 4, top - 5);
+    drawSprite(poopImg(), cx - 4, top - 5);
+    sparkle(cx - 3, top - 5);
     drawStink(cx, top - 5);
   }
 }
@@ -1439,7 +1484,7 @@ function drawHUD() {
   for (let i = 0; i < Math.min(lives - 1, 6); i++) drawSprite(LIFE_ICON, 392 - i * 14, 17);
 
   txt('GUT', 8, 36, '#c8a060');
-  for (let i = 0; i < GUT_MAX; i++) drawSprite(i < gut ? POOP_HUD : POOP_DIM, 36 + i * 10, 37);
+  for (let i = 0; i < GUT_MAX; i++) drawSprite(i < gut ? (gold() ? GOLD_POOP_HUD : POOP_HUD) : POOP_DIM, 36 + i * 10, 37);
   const met = defiled >= quota;
   txt('DEFILED', 92, 36, met ? '#5f5' : '#ffd23a');
   txt(defiled + '/' + quota, 152, 36, met ? '#5f5' : '#fff');
@@ -1532,7 +1577,7 @@ function drawTitle() {
   const bob = Math.sin(time * 3) * 2;
   txtS('SERIAL', W / 2, 26 + bob, '#ffd23a', 32, 'center');
   txtS('POOPER', W / 2, 64 + bob, '#c8762a', 32, 'center');
-  ctx.drawImage(BIG_POOP, W / 2 - 28, 104, 56, 44);
+  ctx.drawImage(gold() ? GOLD_BIG_POOP : BIG_POOP, W / 2 - 28, 104, 56, 44);
   drawStink(W / 2, 106);
   const rules = [
     'SNEAK THROUGH 10 OFFICE TOWERS',
@@ -1547,15 +1592,19 @@ function drawTitle() {
     ? ['D-PAD  MOVE & CLIMB', 'JUMP & POOP BUTTONS', 'DOWN ALSO POOPS   II  PAUSE']
     : ['ARROWS/WASD  MOVE & CLIMB', 'SPACE/Z  JUMP     X  POOP', 'P  PAUSE         M  MUTE'];
   ctl.forEach((r, i) => txt(r, W / 2, 246 + i * 12, '#7cf', 8, 'center'));
-  if (!menu) {
+  if (!menu && !shop) {
     menuItem('START GAME', TITLE_START_Y, titleSel === 0);
     menuItem('SETTINGS', TITLE_SET_Y, titleSel === 1);
+    if (STORE) {
+      if (titleSel === 2) menuItem('GOLD POOP', TITLE_GOLD_Y, true);
+      else txt('GOLD POOP', W / 2, TITLE_GOLD_Y, '#c99a1e', 8, 'center');
+    }
   }
-  txt('HI ' + String(hi).padStart(6, '0'), W / 2, 314, '#ff3b3b', 8, 'center');
+  txt('HI ' + String(hi).padStart(6, '0'), W / 2, STORE ? 328 : 314, '#ff3b3b', 8, 'center');
   // demo: pooper being chased along the street
   R(0, 372, W, 28, '#1a1a1a'); R(0, 372, W, 2, '#666');
   const px = ((time * 70) % (W + 140)) - 40;
-  for (let k = 0; k < 6; k++) { const pxk = 20 + k * 80; if (pxk < px - 10) drawSprite(POOP_IMG, pxk, 367); }
+  for (let k = 0; k < 6; k++) { const pxk = 20 + k * 80; if (pxk < px - 10) drawSprite(poopImg(), pxk, 367); }
   drawSprite(Math.floor(time * 10) % 2 ? PF.w1 : PF.w2, px - 6, 354);
   const wx = px - 50;
   drawSprite(DEMO_WORKER[1 + (Math.floor(time * 14) % 2)], wx - 6, 352);
@@ -1621,7 +1670,7 @@ function drawProgress(cleared, nextBlink) {
     else if (i === cleared && nextBlink) col = Math.floor(time * 4) % 2 ? '#ffd23a' : '#6a5a20';
     R(bx, Math.round(by), 22, Math.round(bh), col);
     for (let wy = by + 3; wy < 382; wy += 5) R(bx + 4, Math.round(wy), 3, 2, i < cleared ? '#ffd86a' : '#111');
-    if (i < cleared) drawSprite(POOP_IMG, bx + 7, Math.round(by) - 5);
+    if (i < cleared) drawSprite(poopImg(), bx + 7, Math.round(by) - 5);
     txt(String(i + 1), bx + 11, 390, i === cleared ? '#ffd23a' : '#777', 6, 'center');
   }
 }
@@ -1713,7 +1762,7 @@ function drawVictory() {
   ctx.globalAlpha = 1;
   // the tallest tower, crowned with a giant poop
   drawTower(W / 2 - 50, 250, 100, TOWER_COLORS[TOTAL_LEVELS - 1], 99);
-  ctx.drawImage(BIG_POOP, W / 2 - 28, 206, 56, 44);
+  ctx.drawImage(gold() ? GOLD_BIG_POOP : BIG_POOP, W / 2 - 28, 206, 56, 44);
   drawStink(W / 2, 208);
   const dance = Math.floor(time * 4) % 2;
   drawSprite(dance ? PF.jump : PF.stand, W / 2 + 34, 232 - (dance ? 4 : 0), Math.floor(time * 2) % 2 === 0);
@@ -1732,7 +1781,7 @@ function drawVictory() {
 // ---------------------------------------------------------------------
 // Menus: title / pause options and the sound settings screen
 // ---------------------------------------------------------------------
-const TITLE_START_Y = 284, TITLE_SET_Y = 298, PAUSE_RES_Y = 188, PAUSE_SET_Y = 206, PAUSE_QUIT_Y = 224;
+const TITLE_START_Y = 284, TITLE_SET_Y = 298, TITLE_GOLD_Y = 312, PAUSE_RES_Y = 188, PAUSE_SET_Y = 206, PAUSE_QUIT_Y = 224;
 let quitArmed = false;
 function inRow(y, rowY) { return y >= rowY - 5 && y < rowY + 13; }
 function menuItem(text, y, sel) {
@@ -1853,17 +1902,92 @@ function drawSettings() {
 }
 
 // ---------------------------------------------------------------------
+// Gold Poop shop (iOS app only)
+// ---------------------------------------------------------------------
+const SHOP_X = 48, SHOP_W = 320, SHOP_Y = 40, SHOP_H = 320, SHOP_ROW0 = 268;
+function shopRows() { return store.owned ? ['back'] : ['buy', 'restore', 'back']; }
+function openShop() { shop = { sel: 0, armed: false }; store.message = ''; sfx.menuSelect(); storeSend('load'); }
+function closeShop() { shop = null; sfx.menuBack(); }
+function shopBusy() { return store.state === 'buying' || store.state === 'loading'; }
+function shopActivate(row) {
+  if (row === 'back') { closeShop(); return; }
+  if (shopBusy()) return;
+  if (row === 'restore') { store.message = ''; storeSend('restore'); sfx.menuSelect(); return; }
+  if (row === 'buy') {
+    if (!store.price || store.state === 'unavailable') { store.message = 'PLEASE TRY AGAIN LATER'; storeSend('load'); sfx.empty(); return; }
+    // It's a big purchase: ask twice in-game before the App Store sheet appears.
+    if (!shop.armed) { shop.armed = true; sfx.menuMove(); return; }
+    shop.armed = false; store.message = ''; storeSend('buy'); sfx.menuSelect();
+  }
+}
+function updateShop() {
+  const rows = shopRows();
+  if (shop.sel >= rows.length) shop.sel = 0;
+  if (pressed.has('up')) { shop.sel = (shop.sel + rows.length - 1) % rows.length; shop.armed = false; sfx.menuMove(); }
+  if (pressed.has('down')) { shop.sel = (shop.sel + 1) % rows.length; shop.armed = false; sfx.menuMove(); }
+  if (pressed.has('start') || pressed.has('jump') || pressed.has('poop')) shopActivate(rows[shop.sel]);
+  if (tapQ && shop) {
+    const t = tapQ;
+    if (t.x < SHOP_X || t.x > SHOP_X + SHOP_W || t.y < SHOP_Y || t.y > SHOP_Y + SHOP_H) { closeShop(); return; }
+    const i = Math.floor((t.y - (SHOP_ROW0 - 6)) / 18);
+    if (i < 0 || i >= rows.length) return;
+    if (i !== shop.sel) shop.armed = false;
+    shop.sel = i;
+    shopActivate(rows[i]);
+  }
+}
+function drawShop() {
+  R(0, 0, W, H, 'rgba(0,0,0,0.7)');
+  R(SHOP_X, SHOP_Y, SHOP_W, SHOP_H, '#0b0b12');
+  panel(SHOP_X, SHOP_Y, SHOP_W, SHOP_H, '#e8b820');
+  txtS('GOLD POOP', W / 2, SHOP_Y + 14, '#ffd23a', 16, 'center');
+  // the merchandise, with sparkles
+  const bob = Math.sin(time * 3) * 2;
+  ctx.drawImage(GOLD_BIG_POOP, W / 2 - 35, SHOP_Y + 44 + bob, 70, 55);
+  for (let k = 0; k < 4; k++) {
+    const ph = (time * 1.3 + k * 0.25) % 1, a = k * 1.7 + Math.floor(time * 1.3 + k * 0.25) * 2.3;
+    const sx = Math.round(W / 2 + Math.cos(a) * 46), sy = Math.round(SHOP_Y + 72 + Math.sin(a) * 30);
+    if (ph < 0.5) { R(sx, sy - 2, 1, 5, '#fff'); R(sx - 2, sy, 5, 1, '#fff'); }
+  }
+  const y0 = SHOP_Y + 118;
+  txt('EVERY POOP YOU MAKE,', W / 2, y0, '#e8e8e8', 8, 'center');
+  txt('SOLID 24 KARAT GOLD.', W / 2, y0 + 13, '#e8e8e8', 8, 'center');
+  txt('COSMETIC ONLY - SAME GAMEPLAY', W / 2, y0 + 32, '#888', 6, 'center');
+  txt('ONE-TIME PURCHASE, YOURS FOREVER', W / 2, y0 + 42, '#888', 6, 'center');
+  if (store.owned) txtS('OWNED! YOUR POOP IS GOLD', W / 2, y0 + 64, '#5f5', 8, 'center');
+  else if (store.price) txtS(store.price, W / 2, y0 + 62, '#ffd23a', 16, 'center');
+  else txt(store.state === 'unavailable' ? 'STORE NOT AVAILABLE RIGHT NOW' : 'LOADING PRICE...', W / 2, y0 + 66, '#aaa', 8, 'center');
+  // status line
+  const msg = store.state === 'buying' ? 'TALKING TO THE APP STORE...'
+    : store.state === 'pending' ? 'PURCHASE PENDING APPROVAL'
+    : store.message;
+  if (msg) txt(msg, W / 2, y0 + 88, store.state === 'error' ? '#ff6b6b' : '#7cf', 6, 'center');
+  shopRows().forEach((r, i) => {
+    const y = SHOP_ROW0 + i * 18, sel = i === shop.sel;
+    let label = r === 'buy' ? 'BUY GOLD POOP' : r === 'restore' ? 'RESTORE PURCHASES' : 'BACK';
+    if (r === 'buy' && shop.armed) { txtS((TOUCH ? 'TAP' : 'PRESS') + ' AGAIN TO BUY', W / 2, y, '#ff6b6b', 8, 'center'); return; }
+    if (r !== 'back' && shopBusy()) { txt(label, W / 2, y, '#555', 8, 'center'); return; }
+    menuItem(label, y, sel);
+  });
+}
+
+// ---------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------
 let last = performance.now();
+// One tick: menus/overlays take the input when open, otherwise the game updates.
+function step(dt) {
+  if (menu) { time += dt; updateSettings(); pressed.clear(); }
+  else if (shop) { time += dt; updateShop(); pressed.clear(); }
+  else if (paused) { time += dt; updatePauseMenu(); pressed.clear(); }
+  else update(dt);
+  tapQ = null;
+}
 function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
   if (dt > 0.05) dt = 0.05;
-  if (menu) { time += dt; updateSettings(); pressed.clear(); }
-  else if (paused) { time += dt; updatePauseMenu(); pressed.clear(); }
-  else update(dt);
-  tapQ = null;
+  step(dt);
   musicTick();
   render();
   requestAnimationFrame(frame);
@@ -1877,8 +2001,8 @@ window.__SP = { get state() { return state; }, get player() { return player; }, 
   goLevel: n => { level = n; startLevel(); }, LEVELS, TOTAL_LEVELS,
   get menu() { return menu; }, get paused() { return paused; }, get titleSel() { return titleSel; }, get pauseSel() { return pauseSel; }, settings,
   get gains() { return master ? { master: master.gain.value, music: musicBus.gain.value, sfx: sfxBus.gain.value } : null; },
-  initAudio, togglePause, get quitArmed() { return quitArmed; }, tap: (x, y) => { tapQ = { x, y }; }, setLayout, setRows,
-  tick: (n = 1) => { for (let i = 0; i < n; i++) { if (menu) { time += 1 / 60; updateSettings(); pressed.clear(); } else if (paused) { time += 1 / 60; updatePauseMenu(); pressed.clear(); } else update(1 / 60); tapQ = null; } render(); },
+  store, get shop() { return shop; }, initAudio, togglePause, get quitArmed() { return quitArmed; }, tap: (x, y) => { tapQ = { x, y }; }, setLayout, setRows,
+  tick: (n = 1) => { for (let i = 0; i < n; i++) step(1 / 60); render(); },
   step: (n = 1) => { for (let i = 0; i < n; i++) { update(1 / 60); } render(); },
   set: o => { if ('lives' in o) lives = o.lives; if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
 })();
