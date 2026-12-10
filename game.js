@@ -422,12 +422,17 @@ const FOODS = {
 // ---------------------------------------------------------------------
 // Sound settings (saved). Volumes are 0-10.
 const SETTINGS_KEY = 'serialPooperSettings';
-const settings = { sound: true, master: 9, music: 8, sfx: 10, ignoreSilent: false };
+const settings = { sound: true, master: 9, music: 8, sfx: 10, ignoreSilent: false, haptics: true };
 try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) {}
 // On iPhone/iPad (Safari or the app), WebKit's Audio Session API decides whether the
 // silent switch mutes the game: 'ambient' follows the switch, 'playback' plays through it.
 const SILENT_SWITCH = TOUCH && 'audioSession' in navigator;
 let sessionType = null;
+// In the iOS app, a native bridge plays haptic feedback ('light', 'medium', 'heavy', 'success', 'warning', 'error').
+const HAPTICS = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.haptic;
+function buzz(kind) {
+  if (HAPTICS && settings.haptics) try { HAPTICS.postMessage(kind); } catch (e) {}
+}
 function nativeAudio() {
   if (!SILENT_SWITCH) return;
   const type = settings.ignoreSilent ? 'playback' : 'ambient';
@@ -773,7 +778,7 @@ function press(k) { if (!keys[k]) pressed.add(k); keys[k] = true; }
 function release(k) { keys[k] = false; }
 function togglePause() {
   if (state !== 'play' && state !== 'ready') return;
-  paused = !paused; pauseSel = 0;
+  paused = !paused; pauseSel = 0; quitArmed = false;
   if (paused) sfx.pause(); else sfx.unpause();
 }
 
@@ -847,7 +852,7 @@ function addScore(n) {
   score += n;
   const thresholds = [20000, 60000, 120000];
   if (extraLifeAwarded < thresholds.length && score >= thresholds[extraLifeAwarded]) {
-    extraLifeAwarded++; lives++; sfx.oneup(); banner = { text: 'EXTRA LIFE!', t: 2 };
+    extraLifeAwarded++; lives++; sfx.oneup(); buzz('success'); banner = { text: 'EXTRA LIFE!', t: 2 };
   }
 }
 function findLadder(x, f) {
@@ -863,7 +868,7 @@ function spotted(x, y) {
   stats.spotted++;
   comboClean = false;
   spotFlash = 0.8;
-  sfx.alert();
+  sfx.alert(); buzz('warning');
 }
 
 function alertWorker(w, x) {
@@ -1032,10 +1037,10 @@ function finishPoop() {
     const pts = target.def.pts * combo;
     addScore(pts);
     popup(target.x + target.def.w / 2, fy(p.floor) - target.def.h - 12, target.def.name + '! ' + pts, '#ffd23a');
-    sfx.plop();
+    sfx.plop(); buzz('medium');
     if (defiled === quota) { exitOpen = true; sfx.exitOpen(); banner = { text: 'EXIT OPEN! GET TO 6F!', t: 3 }; }
   } else {
-    floorPoops.push({ x: p.x - p.facing * 3, floor: p.floor });
+    floorPoops.push({ x: p.x - p.facing * 3, floor: p.floor }); buzz('light');
     if (floorPoops.length > MAX_FLOOR_POOPS) floorPoops.shift();
     const pts = 50 * combo;
     addScore(pts);
@@ -1125,7 +1130,7 @@ function slip(w) {
   const pts = 150 * Math.max(1, combo);
   addScore(pts);
   popup(w.x, fy(w.floor) - 30, 'SLIP! ' + pts, '#7f7');
-  sfx.slip();
+  sfx.slip(); buzz('heavy');
   for (let i = 0; i < 8; i++) parts.push({ x: w.x, y: fy(w.floor) - 2, vx: rnd(-50, 50), vy: rnd(-60, -20), t: rnd(0.3, 0.7), g: 200, c: '#6b3e12' });
 }
 
@@ -1154,7 +1159,7 @@ function updateFood(dt) {
       const def = FOODS[f.type];
       gut = Math.min(GUT_MAX, gut + def.gut);
       addScore(def.pts);
-      if (f.type === 'chili') { turbo = 7; sfx.chili(); banner = { text: 'TURBO GUT!', t: 2 }; }
+      if (f.type === 'chili') { turbo = 7; sfx.chili(); buzz('heavy'); banner = { text: 'TURBO GUT!', t: 2 }; }
       else sfx.eat();
       popup(f.x, fy(f.floor) - 22, def.name, '#fc6');
       foods.splice(i, 1);
@@ -1186,7 +1191,7 @@ function checkCollisions() {
 function die(reason) {
   state = 'dying'; stateT = 2.4; deathReason = reason;
   player.deathSpin = 0; player.squat = 0; shake = 0.4;
-  sfx.death();
+  sfx.death(); buzz('error');
 }
 
 function afterDeath() {
@@ -1206,7 +1211,7 @@ function levelClear() {
   clearInfo = { time: bonus, stealth: stats.spotted === 0 ? 3000 : 0, spotted: stats.spotted, slips: stats.slips, extra: Math.max(0, defiled - quota) * 100 };
   addScore(clearInfo.time + clearInfo.stealth + clearInfo.extra);
   saveHi();
-  sfx.clear();
+  sfx.clear(); buzz('success');
 }
 
 function updateParticles(dt) {
@@ -1225,7 +1230,11 @@ function updateParticles(dt) {
 // ---------------------------------------------------------------------
 // Render
 // ---------------------------------------------------------------------
+// The on-screen pause button only shows when pausing is possible.
+let pauseShown = null;
 function render() {
+  const canPause = state === 'play' || state === 'ready';
+  if (canPause !== pauseShown && touchEl) { pauseShown = canPause; touchEl.classList.toggle('can-pause', canPause); }
   ctx.setTransform(S, 0, 0, S, 0, 0);
   ctx.imageSmoothingEnabled = false;
   R(0, 0, W, H, '#000');
@@ -1465,10 +1474,13 @@ function drawOverlays() {
   }
   if (paused && !menu) {
     R(0, 0, W, H, 'rgba(0,0,0,0.6)');
-    txtS('PAUSED', W / 2, 160, '#fff', 16, 'center');
+    panel(W / 2 - 110, 136, 220, 128, '#ffd23a');
+    txtS('PAUSED', W / 2, 152, '#fff', 16, 'center');
     menuItem('RESUME', PAUSE_RES_Y, pauseSel === 0);
     menuItem('SETTINGS', PAUSE_SET_Y, pauseSel === 1);
-    txt(TOUCH ? 'TAP AN OPTION' : 'ARROWS + ENTER  /  P: RESUME', W / 2, 250, '#888', 6, 'center');
+    if (quitArmed) txtS(TOUCH ? 'TAP AGAIN TO QUIT' : 'PRESS AGAIN TO QUIT', W / 2, PAUSE_QUIT_Y, '#ff6b6b', 8, 'center');
+    else menuItem('QUIT TO TITLE', PAUSE_QUIT_Y, pauseSel === 2);
+    txt(TOUCH ? 'TAP AN OPTION' : 'ARROWS + ENTER  /  P: RESUME', W / 2, 248, '#888', 6, 'center');
   }
   if (state === 'clear') drawClear();
   if (state === 'gameover') drawGameOver();
@@ -1720,7 +1732,8 @@ function drawVictory() {
 // ---------------------------------------------------------------------
 // Menus: title / pause options and the sound settings screen
 // ---------------------------------------------------------------------
-const TITLE_START_Y = 284, TITLE_SET_Y = 298, PAUSE_RES_Y = 196, PAUSE_SET_Y = 214;
+const TITLE_START_Y = 284, TITLE_SET_Y = 298, PAUSE_RES_Y = 188, PAUSE_SET_Y = 206, PAUSE_QUIT_Y = 224;
+let quitArmed = false;
 function inRow(y, rowY) { return y >= rowY - 5 && y < rowY + 13; }
 function menuItem(text, y, sel) {
   if (sel) txtS('> ' + text + ' <', W / 2, y, Math.floor(time * 3) % 2 ? '#ffd23a' : '#fff', 8, 'center');
@@ -1728,15 +1741,33 @@ function menuItem(text, y, sel) {
 }
 
 function updatePauseMenu() {
-  if (pressed.has('up') || pressed.has('down')) { pauseSel ^= 1; sfx.menuMove(); }
+  if (pressed.has('up')) { pauseSel = (pauseSel + 2) % 3; quitArmed = false; sfx.menuMove(); }
+  if (pressed.has('down')) { pauseSel = (pauseSel + 1) % 3; quitArmed = false; sfx.menuMove(); }
   let act = pressed.has('start') || pressed.has('jump');
-  if (tapQ) { act = true; pauseSel = inRow(tapQ.y, PAUSE_SET_Y) ? 1 : 0; }
-  if (act) { if (pauseSel === 1) openSettings('pause'); else togglePause(); }
+  if (tapQ) {
+    act = true;
+    const sel = inRow(tapQ.y, PAUSE_SET_Y) ? 1 : inRow(tapQ.y, PAUSE_QUIT_Y) ? 2 : 0;
+    if (sel !== pauseSel) quitArmed = false;
+    pauseSel = sel;
+  }
+  if (!act) return;
+  if (pauseSel === 1) openSettings('pause');
+  else if (pauseSel === 2) {
+    // Quitting ends the run, so ask for a second press.
+    if (!quitArmed) { quitArmed = true; sfx.menuMove(); return; }
+    quitToTitle();
+  } else togglePause();
+}
+function quitToTitle() {
+  quitArmed = false; paused = false; pauseSel = 0;
+  saveHi();
+  state = 'title'; titleSel = 0;
+  sfx.menuBack();
 }
 
 const SET_PX = 48, SET_PW = 320, ROW_H = 24, BAR_W = 100, BAR_X = SET_PX + SET_PW - 20 - BAR_W;
 const SLIDERS = { master: 'MASTER VOLUME', music: 'MUSIC', sfx: 'SOUND EFFECTS' };
-function setRows() { return ['sound', 'master', 'music', 'sfx', ...(SILENT_SWITCH ? ['silent'] : []), 'test', 'back']; }
+function setRows() { return ['sound', 'master', 'music', 'sfx', ...(SILENT_SWITCH ? ['silent'] : []), ...(HAPTICS ? ['haptics'] : []), 'test', 'back']; }
 function setLayout() {
   const n = setRows().length, h = 46 + n * ROW_H + 26;
   const py = Math.round((H - h) / 2);
@@ -1756,6 +1787,7 @@ function setSlider(row, v) {
 function activateRow(row, dir = 1) {
   if (row === 'sound') { settings.sound = !settings.sound; saveSettings(); sfx.menuSelect(); }
   else if (row === 'silent') { settings.ignoreSilent = !settings.ignoreSilent; saveSettings(); sfx.menuSelect(); }
+  else if (row === 'haptics') { settings.haptics = !settings.haptics; saveSettings(); sfx.menuSelect(); buzz('medium'); }
   else if (SLIDERS[row]) setSlider(row, settings[row] + dir);
   else if (row === 'test') { sfx.fart(false); sfx.plop(); }
   else if (row === 'back') closeSettings();
@@ -1768,7 +1800,7 @@ function updateSettings() {
   if (pressed.has('left') || pressed.has('right')) {
     const d = pressed.has('right') ? 1 : -1;
     if (SLIDERS[row]) setSlider(row, settings[row] + d);
-    else if (row === 'sound' || row === 'silent') activateRow(row);
+    else if (row === 'sound' || row === 'silent' || row === 'haptics') activateRow(row);
   } else if ((pressed.has('start') || pressed.has('jump') || pressed.has('poop')) && !SLIDERS[row]) {
     activateRow(row);
   }
@@ -1807,6 +1839,9 @@ function drawSettings() {
     } else if (r === 'silent') {
       txt('SILENT SWITCH', SET_PX + 16, y, c);
       txt(arrows(settings.ignoreSilent ? 'IGNORE' : 'MUTES'), right, y, '#7cf', 8, 'right');
+    } else if (r === 'haptics') {
+      txt('VIBRATION', SET_PX + 16, y, c);
+      txt(arrows(settings.haptics ? 'ON' : 'OFF'), right, y, settings.haptics ? '#5f5' : '#f66', 8, 'right');
     } else if (r === 'test') {
       txt('PLAY TEST SOUND', SET_PX + 16, y, c);
     } else if (r === 'back') {
@@ -1837,13 +1872,13 @@ requestAnimationFrame(frame);
 
 // tiny debug/test hook
 window.__SP = { get state() { return state; }, get player() { return player; }, get workers() { return workers; }, get score() { return score; },
-  get objects() { return objects; }, get floorPoops() { return floorPoops; }, get extra() { return { gut, defiled, quota, exitOpen, lives, level, combo, bonus, stats }; },
+  get objects() { return objects; }, get foods() { return foods; }, get cameras() { return cameras; }, get floorPoops() { return floorPoops; }, get extra() { return { gut, defiled, quota, exitOpen, lives, level, combo, bonus, stats }; },
   setState: s => { state = s; }, newGame, keys, pressed,
   goLevel: n => { level = n; startLevel(); }, LEVELS, TOTAL_LEVELS,
   get menu() { return menu; }, get paused() { return paused; }, get titleSel() { return titleSel; }, get pauseSel() { return pauseSel; }, settings,
   get gains() { return master ? { master: master.gain.value, music: musicBus.gain.value, sfx: sfxBus.gain.value } : null; },
-  initAudio, togglePause, tap: (x, y) => { tapQ = { x, y }; }, setLayout, setRows,
+  initAudio, togglePause, get quitArmed() { return quitArmed; }, tap: (x, y) => { tapQ = { x, y }; }, setLayout, setRows,
   tick: (n = 1) => { for (let i = 0; i < n; i++) { if (menu) { time += 1 / 60; updateSettings(); pressed.clear(); } else if (paused) { time += 1 / 60; updatePauseMenu(); pressed.clear(); } else update(1 / 60); tapQ = null; } render(); },
   step: (n = 1) => { for (let i = 0; i < n; i++) { update(1 / 60); } render(); },
-  set: o => { if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
+  set: o => { if ('lives' in o) lives = o.lives; if ('gut' in o) gut = o.gut; if ('defiled' in o) defiled = o.defiled; if ('exitOpen' in o) exitOpen = o.exitOpen; } };
 })();

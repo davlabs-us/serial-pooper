@@ -14,14 +14,14 @@ Inspired by classic early-80s single-screen ladder-and-girder arcade games, rebu
 | ↑ ↓ / W S | Climb ladders |
 | Space / Z | Jump |
 | X (or ↓ when not on a ladder) | Poop |
-| P / Esc | Pause menu (resume or settings) |
+| P / Esc | Pause menu (resume, settings, or quit to title) |
 | M | Sound on/off |
 
-On phones and tablets, on-screen touch controls appear automatically: a d-pad (you can slide your thumb between directions), JUMP and POOP buttons (DOWN also poops when you're not at a ladder), and a pause button in the top-right corner. Tap RESUME or SETTINGS in the pause menu.
+On phones and tablets, on-screen touch controls appear automatically: a d-pad (you can slide your thumb between directions), JUMP and POOP buttons (DOWN also poops when you're not at a ladder), and a pause button in the top-right corner during play. The pause menu has RESUME, SETTINGS and QUIT TO TITLE (tap quit twice to confirm). On iPad the controls are larger.
 
 ### Sound & settings
 
-Footsteps, ladder climbing, landings, hiding, combos, doors, menus and the level jingle all have their own synthesized sound effects, on top of the music. Open **SETTINGS** from the title screen or the pause menu to turn sound on or off, set master, music and sound-effects volume (arrow keys, or tap a bar), and play a test sound. On iPhone and iPad there's also a **SILENT SWITCH** option: by default the ring/silent switch mutes the game, or set it to IGNORE to hear the game anyway. Settings are saved on the device.
+Footsteps, ladder climbing, landings, hiding, combos, doors, menus and the level jingle all have their own synthesized sound effects, on top of the music. Open **SETTINGS** from the title screen or the pause menu to turn sound on or off, set master, music and sound-effects volume (arrow keys, or tap a bar), and play a test sound. On iPhone and iPad there's also a **SILENT SWITCH** option: by default the ring/silent switch mutes the game, or set it to IGNORE to hear the game anyway. In the iOS app there's also a **VIBRATION** option for haptic feedback (poops, slips, getting spotted or busted, clearing a tower). Settings are saved on the device.
 
 ### The rules
 
@@ -94,5 +94,7 @@ The `ios/` folder is a native SwiftUI app that runs the game full screen in a `W
 3. Pick an iPhone or iPad (a simulator or a real device) and press Run.
 
 It runs on iOS 16+, in portrait or landscape. When you hold it sideways, the touch controls move to either side of the screen. The game pauses when the app goes to the background.
+
+**Releasing on the App Store:** the project already includes the privacy manifest, export-compliance key, launch screen and icon. [`ios/AppStore/APP_STORE.md`](ios/AppStore/APP_STORE.md) has the step-by-step upload guide, ready-to-paste listing text, age-rating and privacy answers, and screenshots at the required sizes. The privacy policy / support page is [`privacy.html`](https://davlabs.us/serial-pooper/privacy.html).
 
 The [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) font is bundled in `fonts/` under the SIL Open Font License (`fonts/OFL.txt`).

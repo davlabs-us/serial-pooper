@@ -15,6 +15,7 @@ struct GameView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: Self.scheme)
+        config.userContentController.add(HapticBridge(), name: "haptic")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
@@ -30,6 +31,11 @@ struct GameView: UIViewRepresentable {
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         // Debug-only demo: launch with SP_AUTOPLAY=1 to watch a scripted run through all
         // 10 levels in real time (workers frozen, player hops object to object).
+        // Debug-only: SP_JS=<script> runs a script after load (used to stage screenshots).
+        if let js = ProcessInfo.processInfo.environment["SP_JS"] {
+            config.userContentController.addUserScript(
+                WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         if ProcessInfo.processInfo.environment["SP_AUTOPLAY"] == "1" {
             config.userContentController.addUserScript(
                 WKUserScript(source: Self.autoplayJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -94,4 +100,25 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+/// Plays haptic feedback for game events. The game posts one of:
+/// "light", "medium", "heavy", "success", "warning", "error".
+final class HapticBridge: NSObject, WKScriptMessageHandler {
+    private let impacts: [String: UIImpactFeedbackGenerator] = [
+        "light": UIImpactFeedbackGenerator(style: .light),
+        "medium": UIImpactFeedbackGenerator(style: .medium),
+        "heavy": UIImpactFeedbackGenerator(style: .heavy),
+    ]
+    private let notify = UINotificationFeedbackGenerator()
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let kind = message.body as? String else { return }
+        switch kind {
+        case "success": notify.notificationOccurred(.success)
+        case "warning": notify.notificationOccurred(.warning)
+        case "error": notify.notificationOccurred(.error)
+        default: impacts[kind]?.impactOccurred()
+        }
+    }
 }
