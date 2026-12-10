@@ -17,7 +17,7 @@ Inspired by classic early-80s single-screen ladder-and-girder arcade games, rebu
 | P / Esc | Pause |
 | M | Mute |
 
-On phones and tablets, on-screen touch controls appear automatically.
+On phones and tablets, on-screen touch controls appear automatically: a d-pad (you can slide your thumb between directions), JUMP and POOP buttons (DOWN also poops when you're not at a ladder), and a pause button in the top-right corner. Tap the screen to resume.
 
 ### The rules
 

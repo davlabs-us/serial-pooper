@@ -56,6 +56,13 @@ canvas {
 }
 
 #touch button.active { background: #554; border-color: #ffd23a; }
+#touch .pause {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  width: 44px; height: 32px; font-size: 10px; border-radius: 8px; color: #aaa;
+  pointer-events: auto;
+}
 
 .dpad {
   display: grid;
@@ -92,5 +99,5 @@ canvas {
     padding: 0 calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
     pointer-events: none;
   }
-  #touch .dpad, #touch .actions { pointer-events: auto; }
+  #touch .dpad, #touch .actions, #touch .pause { pointer-events: auto; }
 }
